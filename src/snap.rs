@@ -1,7 +1,7 @@
 // Скриншоты: экран замораживается (grim), поверх — оверлей на каждом мониторе: вуаль, выделение
 // «бегущими муравьями» с ручками, лупа с пиксельной сеткой и пипеткой, панель инструментов (перо,
 // рамка, стрелка, маркер, мозаика, номерки), палитра из темы. Enter — готово: в буфер и/или в папку,
-// уведомление с миниатюрой. Режимы: область, окно (раскладка niri; на других композиторах окон
+// уведомление с миниатюрой. Режимы: область, окно (раскладка niri, Hyprland или sway; на других окон
 // не видно, щелчок берёт весь экран), экран. Таймер — 3/5/10 с.
 
 pub use crate::draw::paint;
@@ -150,8 +150,19 @@ impl Snap {
     }
 }
 
-/// окна видимых рабочих столов в координатах их мониторов (только niri: его раскладку знаем)
+fn cmd_json(prog: &str, args: &[&str]) -> serde_json::Value {
+    std::process::Command::new(prog).args(args).output().ok().and_then(|o| serde_json::from_slice(&o.stdout).ok()).unwrap_or(serde_json::Value::Null)
+}
+
+/// окна видимых рабочих столов в координатах их мониторов: niri, Hyprland и sway (их раскладку знаем;
+/// у прочих композиторов окна не узнать — остаётся область и экран)
 pub(crate) fn niri_windows() -> Vec<(String, R, String)> {
+    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+        return hypr_windows();
+    }
+    if std::env::var_os("SWAYSOCK").is_some() {
+        return sway_windows();
+    }
     if std::env::var_os("NIRI_SOCKET").is_none() {
         return vec![];
     }
@@ -186,6 +197,57 @@ pub(crate) fn niri_windows() -> Vec<(String, R, String)> {
             v.push((out.clone(), r, title));
         }
     }
+    v
+}
+
+/// Hyprland: окна на активных столах мониторов (и на открытом спрятанном), координаты — от угла монитора
+fn hypr_windows() -> Vec<(String, R, String)> {
+    let mons = cmd_json("hyprctl", &["-j", "monitors"]);
+    let clients = cmd_json("hyprctl", &["-j", "clients"]);
+    let mut v: Vec<(i64, (String, R, String))> = vec![];
+    for c in clients.as_array().into_iter().flatten() {
+        if c["mapped"].as_bool() == Some(false) || c["hidden"].as_bool() == Some(true) {
+            continue;
+        }
+        let ws = c["workspace"]["id"].as_i64();
+        let Some(m) = mons.as_array().into_iter().flatten().find(|m| m["activeWorkspace"]["id"].as_i64() == ws || (m["specialWorkspace"]["id"].as_i64() == ws && ws.is_some_and(|w| w < 0))) else { continue };
+        let (mx, my) = (m["x"].as_i64().unwrap_or(0), m["y"].as_i64().unwrap_or(0));
+        let r = R::new((c["at"][0].as_i64().unwrap_or(0) - mx) as i32, (c["at"][1].as_i64().unwrap_or(0) - my) as i32, c["size"][0].as_i64().unwrap_or(0) as i32, c["size"][1].as_i64().unwrap_or(0) as i32);
+        // сверху — недавние в фокусе и плавающие
+        let order = c["focusHistoryID"].as_i64().unwrap_or(99) - if c["floating"].as_bool() == Some(true) { 1000 } else { 0 };
+        v.push((order, (m["name"].as_str().unwrap_or("").to_string(), r, c["title"].as_str().unwrap_or("").to_string())));
+    }
+    v.sort_by_key(|(o, _)| *o);
+    v.into_iter().map(|(_, w)| w).collect()
+}
+
+/// sway: окна видимых столов из дерева; координаты — от угла их монитора
+fn sway_windows() -> Vec<(String, R, String)> {
+    let tree = cmd_json("swaymsg", &["-t", "get_tree", "-r"]);
+    let mut v = vec![];
+    fn walk(n: &serde_json::Value, out: Option<(&str, i64, i64)>, vis: bool, v: &mut Vec<(String, R, String)>) {
+        let (out, vis) = match n["type"].as_str() {
+            Some("output") => (Some((n["name"].as_str().unwrap_or(""), n["rect"]["x"].as_i64().unwrap_or(0), n["rect"]["y"].as_i64().unwrap_or(0))), vis),
+            Some("workspace") => (out, n["visible"].as_bool().unwrap_or(true) && n["name"] != "__i3_scratch"),
+            _ => (out, vis),
+        };
+        if vis && n["pid"].is_u64() {
+            if let Some((name, ox, oy)) = out {
+                let r = &n["rect"];
+                let rr = R::new((r["x"].as_i64().unwrap_or(0) - ox) as i32, (r["y"].as_i64().unwrap_or(0) - oy) as i32, r["width"].as_i64().unwrap_or(0) as i32, r["height"].as_i64().unwrap_or(0) as i32);
+                let w = (name.to_string(), rr, n["name"].as_str().unwrap_or("").to_string());
+                if n["focused"].as_bool() == Some(true) || n["type"] == "floating_con" {
+                    v.insert(0, w);
+                } else {
+                    v.push(w);
+                }
+            }
+        }
+        for c in n["nodes"].as_array().into_iter().flatten().chain(n["floating_nodes"].as_array().into_iter().flatten()) {
+            walk(c, out, vis, v);
+        }
+    }
+    walk(&tree, None, true, &mut v);
     v
 }
 

@@ -13,7 +13,7 @@ no yami shell needed.
 
 ## What it does
 
-- An area, a window (on niri) or a whole screen, on every monitor at once, HiDPI and fractional
+- An area, a window (on niri, Hyprland and Sway) or a whole screen, on every monitor at once, HiDPI and fractional
   scales included (1.25 cuts exactly what you selected).
 - Marks: pen, frame, arrow, marker, mosaic to hide things, numbered dots, in six colours and three
   widths; undo and redo.
@@ -53,6 +53,13 @@ binds {
     Print { spawn "yami-shot"; }
     Shift+Print { spawn "yami-shot" "screen"; }
 }
+```
+
+or in Hyprland (`hyprland.lua`):
+
+```lua
+hl.bind("Print", hl.dsp.exec_cmd("yami-shot"))
+hl.bind("SHIFT + Print", hl.dsp.exec_cmd("yami-shot screen"))
 ```
 
 ```sh

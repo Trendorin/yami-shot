@@ -13,7 +13,7 @@ Sway, river, KDE). Часть рабочего стола [yami](https://github.
 
 ## Что умеет
 
-- Область, окно (в niri) или весь экран, на всех мониторах сразу, с HiDPI и дробным масштабом
+- Область, окно (в niri, Hyprland и Sway) или весь экран, на всех мониторах сразу, с HiDPI и дробным масштабом
   (при 1.25 вырезается ровно то, что выделено).
 - Разметка: перо, рамка, стрелка, маркер, мозаика, чтобы спрятать лишнее, номерки; шесть цветов и
   три толщины; отмена и повтор.
@@ -53,6 +53,13 @@ binds {
     Print { spawn "yami-shot"; }
     Shift+Print { spawn "yami-shot" "screen"; }
 }
+```
+
+или в Hyprland (`hyprland.lua`):
+
+```lua
+hl.bind("Print", hl.dsp.exec_cmd("yami-shot"))
+hl.bind("SHIFT + Print", hl.dsp.exec_cmd("yami-shot screen"))
 ```
 
 ```sh
