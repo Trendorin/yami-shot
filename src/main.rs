@@ -36,7 +36,7 @@ fn main() {
     while let Some(a) = it.next() {
         match a.as_str() {
             "--version" => return println!("yami-shot {}", env!("CARGO_PKG_VERSION")),
-            "-h" | "--help" => return println!("{HELP}"),
+            "-h" | "--help" | "help" => return println!("{HELP}"),
             "shot" => std::process::exit(shot(&args[1..])),
             "ocr" => {
                 i18n::set(&look::Look::load("shot").lang);
