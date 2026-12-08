@@ -62,16 +62,20 @@ fn main() {
 /// делать нечего; Some(None) — замка нет (нет XDG_RUNTIME_DIR), работаем без него
 fn take_lock() -> Option<Option<std::fs::File>> {
     use std::io::{Read, Seek, Write};
+    use std::os::unix::fs::OpenOptionsExt;
     use std::os::unix::io::AsRawFd;
     let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") else { return Some(None) };
-    let Ok(mut f) = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(PathBuf::from(dir).join("yami-shot.lock")) else { return Some(None) };
+    let Ok(mut f) = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(PathBuf::from(dir).join("yami-shot.lock")) else { return Some(None) };
     // SAFETY: flock на своём открытом файле; снимается при закрытии
     if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         let mut s = String::new();
         let _ = f.read_to_string(&mut s);
         if let Ok(pid) = s.trim().parse::<i32>() {
-            // SAFETY: простой сигнал процессу из своего же файла замка
-            unsafe { libc::kill(pid, libc::SIGTERM) };
+            let same = pid > 1 && std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim() == "yami-shot");
+            if same {
+                // SAFETY: сигнал подтверждённому процессу yami-shot из своего файла замка
+                unsafe { libc::kill(pid, libc::SIGTERM) };
+            }
         }
         return None;
     }

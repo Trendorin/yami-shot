@@ -33,7 +33,7 @@ fn path() -> PathBuf {
 
 impl Cfg {
     pub fn load() -> Cfg {
-        std::fs::read_to_string(path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        std::fs::read_to_string(path()).ok().map(|t| paths::lenient_json(&t)).unwrap_or_default()
     }
 
     pub fn save(&self) {

@@ -434,7 +434,15 @@ pub fn cli(args: &[String]) -> i32 {
         eprintln!("yami-shot: {}", crate::tf!("нужен tesseract (компонент пакет tesseract)", "tesseract is needed (the tesseract package)", "tesseract é necessário (pacote tesseract)"));
         return 1;
     }
-    let Ok(img) = image::open(f) else {
+    let mut lim = image::Limits::default();
+    lim.max_image_width = Some(16384);
+    lim.max_image_height = Some(16384);
+    lim.max_alloc = Some(512 << 20);
+    let img = image::ImageReader::open(f).ok().and_then(|r| r.with_guessed_format().ok()).and_then(|mut r| {
+        r.limits(lim);
+        r.decode().ok()
+    });
+    let Some(img) = img else {
         eprintln!("yami-shot: {}", crate::tf!("не читается: {}", "cannot read: {}", "não foi possível ler: {}", f));
         return 2;
     };

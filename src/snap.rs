@@ -285,8 +285,11 @@ fn in_corner(x: i32, y: i32, w: i32, h: i32) -> bool {
 }
 
 pub(crate) fn file_name(prefix: &str) -> String {
+    let clean: String = prefix.chars().filter(|c| !matches!(c, '/' | '\\') && !c.is_control()).take(64).collect();
+    let clean = clean.trim().trim_start_matches('.');
+    let p = if clean.is_empty() { "yami" } else { clean };
     let tm = yami_px::time::local_now();
-    format!("{prefix}-{:04}-{:02}-{:02}_{:02}-{:02}-{:02}.png", tm.year, tm.mon, tm.day, tm.hour, tm.min, tm.sec)
+    format!("{p}-{:04}-{:02}-{:02}_{:02}-{:02}-{:02}.png", tm.year, tm.mon, tm.day, tm.hour, tm.min, tm.sec)
 }
 
 impl App {
@@ -404,7 +407,7 @@ impl App {
                 let sel = sn.cur_sel(&out);
                 if sn.tool == Tool::Pick {
                     // цвет точки снимка: снимок в физических пикселях, масштаб бывает дробным (1.25)
-                    if let Some(img) = sn.imgs.get(&out) {
+                    if let Some(img) = sn.imgs.get(&out).filter(|i| i.w > 0 && i.h > 0 && i.px.len() >= (i.w as usize) * (i.h as usize)) {
                         let px = ((x * img.w as f64 / w.max(1) as f64) as i32).clamp(0, img.w - 1);
                         let py = ((y * img.h as f64 / h.max(1) as f64) as i32).clamp(0, img.h - 1);
                         let c = img.px[(py * img.w + px) as usize] & 0xffffff;
@@ -622,7 +625,7 @@ impl App {
                     }
                     // без выделения — цвет под курсором
                     if let Some((o, x, y)) = sn.ptr.clone() {
-                        if let Some(img) = sn.imgs.get(&o) {
+                        if let Some(img) = sn.imgs.get(&o).filter(|i| i.w > 0 && i.h > 0 && i.px.len() >= (i.w as usize) * (i.h as usize)) {
                             let k = img.w as f32 / ptr_w.max(1) as f32;
                             let (cx, cy) = ((x as f32 * k) as i32, (y as f32 * k) as i32);
                             let c = img.px[(cy.clamp(0, img.h - 1) * img.w + cx.clamp(0, img.w - 1)) as usize] & 0xffffff;
