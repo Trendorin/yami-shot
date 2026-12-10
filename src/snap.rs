@@ -285,7 +285,11 @@ fn in_corner(x: i32, y: i32, w: i32, h: i32) -> bool {
 }
 
 pub(crate) fn file_name(prefix: &str) -> String {
-    let clean: String = prefix.chars().filter(|c| !matches!(c, '/' | '\\') && !c.is_control()).take(64).collect();
+    let mut clean: String = prefix.chars().filter(|c| !matches!(c, '/' | '\\') && !c.is_control()).take(64).collect();
+    // NAME_MAX считается в байтах. Оставляем место для даты, номера повтора и расширения.
+    while clean.len() > 220 {
+        clean.pop();
+    }
     let clean = clean.trim().trim_start_matches('.');
     let p = if clean.is_empty() { "yami" } else { clean };
     let tm = yami_px::time::local_now();
@@ -864,10 +868,35 @@ fn write_new(p: &std::path::Path, data: &[u8]) -> std::io::Result<PathBuf> {
     for n in 1..1000 {
         let q = if n == 1 { p.to_path_buf() } else { p.with_file_name(format!("{stem}-{n}{ext}")) };
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&q) {
-            Ok(mut f) => return f.write_all(data).map(|_| q),
+            Ok(mut f) => {
+                if let Err(e) = f.write_all(data) {
+                    drop(f);
+                    let _ = std::fs::remove_file(&q);
+                    return Err(e);
+                }
+                return Ok(q);
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         }
     }
     Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saving_twice_with_a_unicode_prefix_keeps_both_shots() {
+        let dir = yami_px::paths::private_tmp("yami-shot-name").unwrap();
+        let p = dir.join(file_name(&"🎨".repeat(64)));
+        let first = write_new(&p, b"first").unwrap();
+        let second = write_new(&p, b"second").unwrap();
+        assert_eq!(first, p);
+        assert_ne!(first, second);
+        assert_eq!(std::fs::read(first).unwrap(), b"first");
+        assert_eq!(std::fs::read(second).unwrap(), b"second");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
