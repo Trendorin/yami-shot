@@ -10,6 +10,7 @@ mod app;
 mod cfg;
 mod draw;
 mod i18n;
+mod keys;
 mod notify;
 mod ocr;
 mod snap;

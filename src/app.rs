@@ -15,7 +15,7 @@ use smithay_client_toolkit::{
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     seat::{
-        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
+        keyboard::{KeyEvent, KeyboardHandler, Keymap, Keysym, Modifiers, RawModifiers},
         pointer::{cursor_shape::CursorShapeManager, PointerEvent, PointerEventKind, PointerHandler},
         Capability, SeatHandler, SeatState,
     },
@@ -78,6 +78,7 @@ pub struct App {
     pointer: Option<wl_pointer::WlPointer>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pub mods: Modifiers,
+    pub layouts: crate::keys::Layouts,
     surfs: Vec<Out>,
     next_id: u32,
     ptr: Option<(u32, f64, f64)>,
@@ -152,6 +153,7 @@ pub fn run(mode: Mode, delay: u32, look: Look, cfg: crate::cfg::Cfg, lock: Optio
         pointer: None,
         keyboard: None,
         mods: Modifiers::default(),
+        layouts: crate::keys::Layouts::default(),
         surfs: vec![],
         next_id: 1,
         ptr: None,
@@ -497,8 +499,15 @@ impl KeyboardHandler for App {
     }
     fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: KeyEvent) {}
     fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: KeyEvent) {}
-    fn update_modifiers(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, m: Modifiers, _: RawModifiers, _: u32) {
+    fn update_modifiers(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, m: Modifiers, _: RawModifiers, layout: u32) {
         self.mods = m;
+        self.layouts.active = layout as usize;
+    }
+    // раскладки для сочетаний: новая карта приходит при входе в окно и при смене раскладок в композиторе
+    fn update_keymap(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, km: Keymap<'_>) {
+        let active = self.layouts.active;
+        self.layouts = crate::keys::Layouts::from_string(km.as_string());
+        self.layouts.active = active;
     }
 }
 
