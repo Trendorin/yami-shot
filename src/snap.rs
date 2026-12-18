@@ -540,6 +540,9 @@ impl App {
 
     pub fn snap_key(&mut self, e: &KeyEvent) {
         let (ctrl, shift) = (self.mods.ctrl, self.mods.shift);
+        // буква клавиши по раскладке (Ctrl+Z там, где Z на AZERTY); цифры инструментов — по месту в
+        // ряду: на AZERTY без Shift у 6 минус, а не цифра
+        let ch = self.layouts.chord(e.raw_code);
         let ptr_w = self.snap.as_ref().and_then(|s| s.ptr.as_ref()).map(|p| self.output_size(&p.0).0).unwrap_or(1);
         let Some(sn) = &mut self.snap else { return };
         // снимок уже сделан (вспышка) или ждёт диалога: второй пробел, enter или автоповтор
@@ -606,8 +609,8 @@ impl App {
                     Mode::Screen => "экран",
                 });
             }
-            _ if ctrl => match raw {
-                44 => {
+            _ if ctrl => match ch {
+                Some('z') => {
                     // ctrl+z / ctrl+shift+z
                     if shift {
                         if let Some(m) = sn.redo.pop() {
@@ -617,12 +620,12 @@ impl App {
                         sn.redo.push(m);
                     }
                 }
-                21 => {
+                Some('y') => {
                     if let Some(m) = sn.redo.pop() {
                         sn.marks.push(m);
                     }
                 }
-                46 => {
+                Some('c') => {
                     if sn.sel.is_some() {
                         self.snap_finish(true, false, false);
                         return;
@@ -638,7 +641,7 @@ impl App {
                         }
                     }
                 }
-                31 => {
+                Some('s') => {
                     self.snap_finish(false, false, true);
                     return;
                 }
@@ -648,10 +651,10 @@ impl App {
                 // 1–8: инструменты
                 if (2..=(TOOLS.len() as u32 + 1)).contains(&raw) {
                     sn.tool = TOOLS[(raw - 2) as usize].0;
-                } else if raw == 33 && sn.sel.is_none() {
+                } else if ch == Some('f') && sn.sel.is_none() {
                     // f — весь монитор под курсором
                     sn.mode = Mode::Screen;
-                } else if raw == 17 {
+                } else if ch == Some('w') {
                     sn.mode = Mode::Window;
                 }
             }

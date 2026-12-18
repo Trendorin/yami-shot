@@ -78,6 +78,10 @@ yami-shot shot -o DIR                              # the overlay as PNG without 
 | Ctrl+S | save as… |
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | undo, redo |
 
+Letters follow your layout: Ctrl+Z is where Z is on AZERTY, QWERTZ or Dvorak, and in Russian, Greek
+or another non-Latin layout they take the keys of your first Latin one. The tools keep their place on
+the digit row.
+
 ## Settings
 
 `~/.config/yami/shot.json`:
