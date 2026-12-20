@@ -394,7 +394,7 @@ pub(crate) fn toolbar(ui: &mut Ui, sn: &Snap, sel: R, w: i32, h: i32) {
         });
         if let Some(tip) = tip {
             let tw2 = ui.w(PX, tip) + 18;
-            let tr = R::new((*px - tw2 / 2).clamp(4, w - tw2 - 4), if r.y > 40 { r.y - 28 } else { r.bottom() + 6 }, tw2, 22);
+            let tr = R::new((*px - tw2 / 2).clamp(4, (w - tw2 - 4).max(4)), if r.y > 40 { r.y - 28 } else { r.bottom() + 6 }, tw2, 22);
             ui.cv.pxbox(tr, &BoxStyle::new(t.panel, t.red));
             ui.text_center(PX, tr, tip, t.text);
         }

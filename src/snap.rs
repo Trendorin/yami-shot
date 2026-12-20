@@ -341,6 +341,9 @@ impl App {
     pub fn snap_pointer(&mut self, sid: u32, kind: u8, x: f64, y: f64, button: u32, on_btn: bool) -> bool {
         let Some(out) = self.surf_output(sid) else { return false };
         let (w, h) = self.surf_size(sid);
+        if w <= 0 || h <= 0 {
+            return false;
+        }
         let colors = Snap::colors(&self.look.theme);
         let Some(sn) = &mut self.snap else { return false };
         let (xi, yi) = ((x as i32).clamp(0, w - 1), (y as i32).clamp(0, h - 1));
@@ -359,8 +362,8 @@ impl App {
                 match d {
                     Drag::New(x0, y0) => sn.sel = Some((out, norm(x0, y0, xi, yi))),
                     Drag::Move(dx, dy, r0) => {
-                        let nx = (xi - dx).clamp(0, w - r0.w);
-                        let ny = (yi - dy).clamp(0, h - r0.h);
+                        let nx = (xi - dx).clamp(0, (w - r0.w).max(0));
+                        let ny = (yi - dy).clamp(0, (h - r0.h).max(0));
                         sn.sel = Some((out, R::new(nx, ny, r0.w, r0.h)));
                     }
                     Drag::Handle(k, r0) => {
