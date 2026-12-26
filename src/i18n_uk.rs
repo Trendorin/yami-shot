@@ -48,4 +48,10 @@ const UK: &[(&str, &str)] = &[
     ("undo · ctrl+z", "скасувати · ctrl+z"),
     ("window", "вікно"),
     ("{}: copied", "{}: скопійовано"),
+    ("could not download: {}", "не завантажилося: {}"),
+    ("downloaded: {}", "завантажено: {}"),
+    ("downloading languages for recognition", "завантажую мови для розпізнавання"),
+    ("languages to recognise are missing ({}): yami ocr --setup", "немає мов для розпізнавання ({}): yami ocr --setup"),
+    ("{} · {:.1} MB", "{} · {:.1} МБ"),
+    ("{}, only once", "{} — один раз"),
 ];

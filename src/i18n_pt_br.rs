@@ -43,4 +43,5 @@ const PT_BR: &[(&str, &str)] = &[
     ("thickness · wheel", "espessura · roda do mouse"),
     ("undo · ctrl+z", "desfazer · ctrl+z"),
     ("window", "janela"),
+    ("downloading languages for recognition", "baixando idiomas para o reconhecimento"),
 ];

@@ -18,8 +18,9 @@ no yami shell needed.
 - Marks: pen, frame, arrow, marker, mosaic to hide things, numbered dots, in six colours and three
   widths; undo and redo.
 - A colour picker with a loupe: the colour under the cursor as `#rrggbb` into the clipboard.
-- Text from the selection (tesseract, English and Russian on the same picture) and QR codes (zbar)
-  into the clipboard.
+- Text from the selection (tesseract; English, Russian, Ukrainian, Portuguese, Spanish, German,
+  French and Polish, several on the same picture) and QR codes (zbar) into the clipboard. A language
+  that is missing is downloaded once from tessdata_fast, checked by its sha256, without sudo.
 - Copy, save into a folder, or «save as» through yami-files' dialog (or zenity); a notification with
   a thumbnail and «open» and «folder» buttons.
 
@@ -40,8 +41,7 @@ into `~/.local` only after your yes (`--yes` takes the defaults).
 `cargo build --release --locked` and `target/release/yami-shot install`. The drawing library,
 yami-px, comes with the build from the [yami](https://github.com/Trendorin/yami) repository.
 
-`yami-shot deps` lists what it uses: grim and wl-clipboard; optional tesseract with the `eng` and
-`rus` data (text), zbar (QR), yami-files or zenity («save as»). `yami-shot uninstall` takes
+`yami-shot deps` lists what it uses: grim and wl-clipboard; optional tesseract (text), zbar (QR), yami-files or zenity («save as»). `yami-shot uninstall` takes
 everything back.
 
 ## Use
@@ -64,7 +64,8 @@ hl.bind("SHIFT + Print", hl.dsp.exec_cmd("yami-shot screen"))
 
 ```sh
 yami-shot [area|window|screen] [--delay SECONDS]   # a second start closes the open overlay
-yami-shot ocr FILE                                 # the text of a picture to stdout
+yami-shot ocr FILE [--lang eng+rus]                # the text of a picture to stdout
+yami-shot ocr --setup                              # download the languages it lacks (no sudo)
 yami-shot shot -o DIR                              # the overlay as PNG without Wayland
 ```
 

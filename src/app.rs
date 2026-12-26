@@ -42,6 +42,8 @@ use yami_px::ui::{Cur, Zone};
 
 pub enum Msg {
     SnapText(bool, Option<String>),
+    /// качаются языки для распознавания: какие и сколько
+    OcrGet(String),
     SnapDone { path: Option<PathBuf>, copied: bool, err: Option<String>, thumb: Option<Img> },
     /// нить закончила
     Finished,
@@ -270,6 +272,7 @@ impl App {
 
     fn on_msg(&mut self, m: Msg) {
         match m {
+            Msg::OcrGet(what) => self.toast_note("качаю языки для распознавания", &crate::tf!("{} — один раз", "{}, only once", "{}, só uma vez", what)),
             Msg::SnapText(qr, text) => self.on_snap_text(qr, text),
             Msg::SnapDone { path, copied, err, thumb } => self.on_snap_done(path, copied, err, thumb),
             Msg::Finished => self.pending = self.pending.saturating_sub(1),

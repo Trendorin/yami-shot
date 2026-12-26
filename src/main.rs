@@ -13,13 +13,15 @@ mod i18n;
 mod notify;
 mod ocr;
 mod snap;
+mod tess;
 
 use snap::Mode;
 use std::path::PathBuf;
 use yami_px::{font, gfx, icons, look, ui};
 
 const HELP: &str = "yami-shot [area|window|screen] [--delay SECONDS]
-yami-shot ocr FILE
+yami-shot ocr FILE [--lang eng+rus]
+yami-shot ocr --setup
 yami-shot install|uninstall|deps
 yami-shot shot [-o DIR] [--lang en] [--frame PNG]
 

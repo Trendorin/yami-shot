@@ -110,6 +110,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("QR-код", "QR code"),
     ("QR-код в буфер", "QR code to clipboard"),
     ("QR-код не найден", "no QR code found"),
+    ("качаю языки для распознавания", "downloading languages for recognition"),
     ("в буфер · ctrl+c", "copy · ctrl+c"),
     ("в папке", "show in folder"),
     ("выделение", "select"),

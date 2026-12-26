@@ -55,11 +55,9 @@ pub fn send(summary: &str, body: &str, thumb: Option<&Img>, actions: &[(String, 
                         }
                     }
                 }
-                "NotificationClosed" => {
-                    if s.body().deserialize::<(u32, u32)>().is_ok_and(|(n, _)| n == id) {
-                        let _ = tx.send(None);
-                        return;
-                    }
+                "NotificationClosed" if s.body().deserialize::<(u32, u32)>().is_ok_and(|(n, _)| n == id) => {
+                    let _ = tx.send(None);
+                    return;
                 }
                 _ => {}
             }

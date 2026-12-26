@@ -48,4 +48,10 @@ const DE: &[(&str, &str)] = &[
     ("undo · ctrl+z", "rückgängig · Strg+Z"),
     ("window", "Fenster"),
     ("{}: copied", "{}: kopiert"),
+    ("could not download: {}", "Herunterladen fehlgeschlagen: {}"),
+    ("downloaded: {}", "heruntergeladen: {}"),
+    ("downloading languages for recognition", "lade Sprachen für die Texterkennung"),
+    ("languages to recognise are missing ({}): yami ocr --setup", "Sprachen für die Erkennung fehlen ({}): yami ocr --setup"),
+    ("{} · {:.1} MB", "{} · {:.1} MB"),
+    ("{}, only once", "{}, nur einmal"),
 ];

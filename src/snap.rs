@@ -711,7 +711,14 @@ impl App {
         let tx = self.tx.clone();
         self.work(move || {
             if !qr {
-                let text = image::load_from_memory(&png).ok().and_then(|i| crate::ocr::recognize(&i));
+                // языка нет — скачать его один раз, сказав об этом; без сети читаем тем, что есть
+                let want = crate::tess::wanted();
+                let miss = crate::tess::missing(&want);
+                if !miss.is_empty() {
+                    let _ = tx.send(Msg::OcrGet(crate::tess::describe(&miss)));
+                    crate::tess::fetch(&miss);
+                }
+                let text = image::load_from_memory(&png).ok().and_then(|i| crate::ocr::recognize(&i, &crate::tess::ready(&want)));
                 if let Some(t) = &text {
                     copy_text(t);
                 }

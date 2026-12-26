@@ -1,14 +1,16 @@
 // Текст со снимка через tesseract. Снимок экрана — не то, на чём tesseract учился (тёмный текст на
 // светлой бумаге, ~300 dpi): мелкий светлый текст на тёмном, сглаженный, на шуме и градиентах. Поэтому
 // картинка сначала готовится: серая, тёмная тема переворачивается, увеличение ×3 (пиксельный шрифт
-// без сглаживания — клетками), растяжка контраста, белые поля. Потом три прогона — eng+rus, eng и
-// rus — параллельно, и по каждой строке выбирается её язык (чей прогон на ней увереннее): слово
+// без сглаживания — клетками), растяжка контраста, белые поля. Языки — человека (tess.rs): английский,
+// язык шелла и системы. Если среди них есть и латиница, и кириллица, прогонов три — вместе, только
+// латиница и только кириллица — параллельно, и по каждой строке выбирается её язык (чей прогон на ней увереннее): слово
 // чужого алфавита, похожее на ошибку («еггог» в английской строке, латинская «B» в русской), берётся
 // из прогона языка строки, если там чистое слово. Пути и имена со слешами меняются только по
 // кускам и только при низкой уверенности. Пробелы между словами — по расстоянию (выравнивание
 // кода), отступы строк — для моноширинного текста. Все файлы — в личной папке 0700, после — удаляются.
 // i18n: inline pairs
 
+use crate::tess::{Script, Set};
 use image::{GrayImage, Luma};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -105,11 +107,15 @@ fn prepare(img: &image::DynamicImage, up: u32) -> GrayImage {
 /// один прогон tesseract: слова с рамками и уверенностью (TSV). psm: 3 — сам находит колонки и
 /// блоки (интерфейс), 6 — один ровный блок (код, терминал: не теряет строки из одной «}»). Прогонов
 /// несколько сразу — каждому один поток (OMP_THREAD_LIMIT), иначе они толкаются
-fn run(png: &Path, out: &Path, lang: &str, psm: &str) -> Vec<Word> {
-    let ok = Command::new("tesseract")
-        .arg(png)
-        .arg(out)
-        .args(["--dpi", "300", "--psm", psm, "-l", lang, "-c", "preserve_interword_spaces=1", "tsv"])
+fn run(png: &Path, out: &Path, dir: Option<&Path>, lang: &str, psm: &str) -> Vec<Word> {
+    let mut c = Command::new("tesseract");
+    c.arg(png).arg(out);
+    if let Some(d) = dir {
+        c.arg("--tessdata-dir").arg(d);
+    }
+    // вывод TSV — переменной, а не файлом настроек «tsv»: в своей папке языков его нет
+    let ok = c
+        .args(["--dpi", "300", "--psm", psm, "-l", lang, "-c", "preserve_interword_spaces=1", "-c", "tessedit_create_tsv=1"])
         .env("OMP_THREAD_LIMIT", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -138,17 +144,11 @@ fn parse_tsv(tsv: &str) -> Vec<Word> {
         .collect()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Script {
-    Lat,
-    Cyr,
-}
-
+/// письмо буквы: кириллица — вся (с і, ї, є, ґ), латиница — с диакритикой (ã, ß, ł)
 fn script(ch: char) -> Option<Script> {
-    let l = ch.to_lowercase().next().unwrap_or(ch);
-    if ('а'..='я').contains(&l) || l == 'ё' {
+    if ('\u{400}'..='\u{4ff}').contains(&ch) {
         Some(Script::Cyr)
-    } else if ch.is_ascii_alphabetic() {
+    } else if ch.is_ascii_alphabetic() || ('\u{c0}'..='\u{24f}').contains(&ch) && ch.is_alphabetic() {
         Some(Script::Lat)
     } else {
         None
@@ -162,13 +162,14 @@ fn count(s: &str, k: Script) -> usize {
 /// слово целиком из этого алфавита (знаки препинания по краям — можно)
 fn clean(s: &str, k: Script) -> bool {
     let core = s.trim_matches(|c: char| ".,:;!?()[]{}«»\"'`“”‘’™®".contains(c));
-    !core.is_empty() && core.chars().all(|c| script(c) == Some(k))
+    // апостроф внутри слова — его часть: п'ять, l'accent
+    !core.is_empty() && core.chars().all(|c| script(c) == Some(k) || matches!(c, '\'' | '’' | 'ʼ'))
 }
 
 /// буквы, что tesseract путает между алфавитами (а/a, е/e, г/r, п/n, В/B, 3/З…)
 fn ambiguous(s: &str, k: Script) -> bool {
-    const LAT: &str = "abcehkmnoprtuxywgBCEHKMOPTXA346";
-    const CYR: &str = "авсеЕкКмМнНоОрРсСтТуУхХгпиАВдбьшзчЗ";  // i18n-ok: распознаваемый текст, не надпись
+    const LAT: &str = "abcehikmnoprtuxywgBCEHIKMOPTXA346";
+    const CYR: &str = "авсеЕкКмМнНоОрРсСтТуУхХгпиАВдбьшзчЗіІїЇ";  // i18n-ok: распознаваемый текст, не надпись
     let set = if k == Script::Lat { LAT } else { CYR };
     let core: Vec<char> = s.chars().filter(|c| c.is_alphanumeric()).collect();
     !core.is_empty() && core.iter().all(|c| set.contains(*c))
@@ -275,17 +276,14 @@ fn layout(lines: &[Vec<(Word, String)>], block: bool) -> String {
     out.trim_end().to_string()
 }
 
-/// языки tesseract, что стоят: из eng и rus
-fn langs() -> Vec<&'static str> {
-    let l = Command::new("tesseract").arg("--list-langs").stderr(Stdio::null()).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
-    ["eng", "rus"].into_iter().filter(|x| l.lines().any(|y| y.trim() == *x)).collect()
-}
-
 /// распознать картинку (PNG, JPEG, WebP — что угодно, что читает image); None — текста нет или
 /// tesseract не справился. Работает долго (доли секунды — секунды): только в нити
-pub fn recognize(img: &image::DynamicImage) -> Option<String> {
+pub fn recognize(img: &image::DynamicImage, set: &Set) -> Option<String> {
+    if set.langs.is_empty() {
+        return None;
+    }
     let dir = yami_px::paths::private_tmp("yami-ocr").ok()?;
-    let (words, block) = read(img, &dir);
+    let (words, block) = read(img, &dir, set);
     let _ = std::fs::remove_dir_all(&dir);
     let mut lines: Vec<Vec<(Word, String)>> = vec![];
     for (w, t) in words {
@@ -327,13 +325,16 @@ fn columns(ws: &[Word]) -> bool {
     })
 }
 
+/// вариант прочтения: сколько прочитано уверенно, предпочтение, увеличение, картинка, psm, слова
+type Try<'a> = (usize, u8, u32, &'a Path, &'a str, Vec<Word>);
+
 /// слова со снимка. Как готовить снимок, заранее не угадать: пиксельный шрифт шелла лучше читается в
 /// родном размере, мелкий сглаженный текст — увеличенным; колонки интерфейса — разметкой psm 3, код —
 /// psm 6. Четыре варианта — параллельно, берётся тот, где уверенно прочитано больше; на нём —
-/// прогоны отдельно eng и rus и выбор слов по языку строки (merge)
-fn read(img: &image::DynamicImage, dir: &Path) -> (Vec<(Word, String)>, bool) {
-    let have = langs();
-    let both = if have.len() >= 2 { "eng+rus".to_string() } else { have.first().copied().unwrap_or("eng").to_string() };
+/// прогоны отдельно латиницей и кириллицей и выбор слов по языку строки (merge)
+fn read(img: &image::DynamicImage, dir: &Path, set: &Set) -> (Vec<(Word, String)>, bool) {
+    let both = set.all();
+    let data = set.dir.as_deref();
     // увеличение нужно мелкому тексту в небольшом выделении; на весь экран оно стоит секунд, а
     // текст там обычного размера
     let n = img.width() as u64 * img.height() as u64;
@@ -352,14 +353,14 @@ fn read(img: &image::DynamicImage, dir: &Path) -> (Vec<(Word, String)>, bool) {
             prepare(img, up).save(&p).ok().map(|_| (up, p))
         })
         .collect();
-    let mut tries: Vec<(usize, u8, u32, &Path, &str, Vec<Word>)> = std::thread::scope(|s| {
+    let mut tries: Vec<Try> = std::thread::scope(|s| {
         let hs: Vec<_> = pngs
             .iter()
             .flat_map(|(up, p)| ["3", "6"].into_iter().map(move |psm| (*up, p, psm)))
             .map(|(up, p, psm)| {
                 let both = &both;
                 s.spawn(move || {
-                    let ws = run(p, &dir.join(format!("b{up}-{psm}")), both, psm);
+                    let ws = run(p, &dir.join(format!("b{up}-{psm}")), data, both, psm);
                     // при равенстве — psm 6 (не теряет строк из одной «}»), но не там, где psm 3
                     // нашёл колонки (иначе строки двух колонок склеятся); и увеличенный
                     let prefer = if psm == "6" { 1 } else if columns(&ws) { 2 } else { 0 };
@@ -372,15 +373,26 @@ fn read(img: &image::DynamicImage, dir: &Path) -> (Vec<(Word, String)>, bool) {
     tries.sort_by_key(|t| (t.0, t.1, t.2));
     let Some((_, _, _, png, psm, base)) = tries.pop() else { return (vec![], false) };
     let block = psm == "6";
-    if have.len() < 2 {
+    let (lat, cyr) = (set.of(Script::Lat), set.of(Script::Cyr));
+    if lat.is_empty() || cyr.is_empty() {
         return (base.into_iter().map(|w| (w.clone(), w.text)).collect(), block);
     }
     let (eng, rus) = std::thread::scope(|s| {
-        let e = s.spawn(|| run(png, &dir.join("eng"), "eng", psm));
-        let r = run(png, &dir.join("rus"), "rus", psm);
+        let e = s.spawn(|| run(png, &dir.join("lat"), data, &lat, psm));
+        let r = run(png, &dir.join("cyr"), data, &cyr, psm);
         (e.join().unwrap_or_default(), r)
     });
     (merge(&base, &eng, &rus), block)
+}
+
+/// английское слово (адрес, app-id, имя программы) в строке кириллицей: общий прогон с двумя кириллическими
+/// языками читает его «огд.{е!едгат», а латинский — уверенно и верно
+fn rescue(base: &Word, now: &str, lat: Option<&Word>, cyr: Option<&Word>) -> Option<String> {
+    let l = lat?;
+    let letters = count(&l.text, Script::Lat);
+    let whole = letters >= 4 && count(&l.text, Script::Cyr) == 0 && l.text.chars().all(|c| script(c) == Some(Script::Lat) || c.is_ascii_digit() || ".,:-_/@()".contains(c));
+    let sure = l.conf >= 80.0 && l.conf >= base.conf + 25.0 && cyr.is_none_or(|c| l.conf >= c.conf + 25.0);
+    (whole && sure && count(now, Script::Cyr) > 0).then(|| l.text.clone())
 }
 
 /// по строкам общего прогона: язык строки — чей прогон увереннее на её словах; слова, похожие на
@@ -417,28 +429,65 @@ fn merge(base: &[Word], eng: &[Word], rus: &[Word]) -> Vec<(Word, String)> {
                 }
                 None => w.text.clone(),
             };
-            out.push((w.clone(), t));
+            out.push((w.clone(), rescue(w, &t, near(w, eng).first(), near(w, rus).first()).unwrap_or(t)));
         }
         i = j;
     }
     out
 }
 
-/// `yami ocr FILE`: текст с картинки в stdout
+/// `yami ocr FILE [--lang eng+ukr]`: текст с картинки в stdout; `yami ocr --setup` — скачать языки
 pub fn cli(args: &[String]) -> i32 {
-    let Some(f) = args.first().filter(|a| !a.starts_with('-')) else {
-        eprintln!("yami-shot ocr FILE");
+    let (mut f, mut want, mut setup) = (None, crate::tess::wanted(), false);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--setup" => setup = true,
+            "--lang" => {
+                let list = it.next().map(String::as_str).unwrap_or_default();
+                let got: Option<Vec<_>> = list.split(['+', ',']).map(crate::tess::by_code).collect();
+                match got {
+                    Some(v) => want = v,
+                    None => {
+                        eprintln!("yami-shot ocr --lang {}", crate::tess::PACKS.iter().map(|p| p.code).collect::<Vec<_>>().join("+"));
+                        return 2;
+                    }
+                }
+            }
+            a if !a.starts_with('-') && f.is_none() => f = Some(a.to_string()),
+            _ => {
+                eprintln!("yami-shot ocr FILE [--lang eng+rus] | --setup");
+                return 2;
+            }
+        }
+    }
+    if f.is_none() && !setup {
+        eprintln!("yami-shot ocr FILE [--lang eng+rus] | --setup");
         return 2;
-    };
+    }
     if yami_px::paths::find_exe("tesseract").is_none() {
         eprintln!("yami-shot: {}", crate::tf!("нужен tesseract (компонент пакет tesseract)", "tesseract is needed (the tesseract package)", "tesseract é necessário (pacote tesseract)"));
         return 1;
     }
+    let miss = crate::tess::missing(&want);
+    if !miss.is_empty() {
+        let what = crate::tess::describe(&miss);
+        if !setup {
+            // в конвейере сеть сама не трогается: только подсказка
+            eprintln!("yami-shot: {}", crate::tf!("нет языков для распознавания ({}): yami ocr --setup", "languages to recognise are missing ({}): yami ocr --setup", "faltam idiomas para reconhecer ({}): yami ocr --setup", what));
+        } else if crate::tess::fetch(&miss) {
+            println!("{}", crate::tf!("скачано: {}", "downloaded: {}", "baixado: {}", what));
+        } else {
+            eprintln!("yami-shot: {}", crate::tf!("не скачалось: {}", "could not download: {}", "não foi possível baixar: {}", what));
+            return 1;
+        }
+    }
+    let Some(f) = f else { return 0 };
     let mut lim = image::Limits::default();
     lim.max_image_width = Some(16384);
     lim.max_image_height = Some(16384);
     lim.max_alloc = Some(512 << 20);
-    let img = image::ImageReader::open(f).ok().and_then(|r| r.with_guessed_format().ok()).and_then(|mut r| {
+    let img = image::ImageReader::open(&f).ok().and_then(|r| r.with_guessed_format().ok()).and_then(|mut r| {
         r.limits(lim);
         r.decode().ok()
     });
@@ -446,7 +495,7 @@ pub fn cli(args: &[String]) -> i32 {
         eprintln!("yami-shot: {}", crate::tf!("не читается: {}", "cannot read: {}", "não foi possível ler: {}", f));
         return 2;
     };
-    match recognize(&img) {
+    match recognize(&img, &crate::tess::ready(&want)) {
         Some(t) => {
             println!("{t}");
             0
@@ -485,6 +534,10 @@ mod tests {
         let rus = vec![w(1, 0, 92.0, "путь"), w(1, 120, 60.0, "/поте/изег")]; // i18n-ok
         let eng = vec![w(1, 0, 20.0, "nyTb"), w(1, 120, 90.0, "/home/user")];
         assert_eq!(merge(&base, &eng, &rus)[1].1, "/home/user");
+        // адрес в украинской строке: общий прогон прочёл мусор, латинский — уверенно
+        let base = vec![w(1, 0, 91.0, "через"), w(1, 120, 90.0, "кому:"), w(1, 260, 12.0, "огд.{е!едгат")]; // i18n-ok
+        let eng = vec![w(1, 0, 20.0, "4epe3"), w(1, 120, 30.0, "komy:"), w(1, 260, 88.0, "org.telegram")];
+        assert_eq!(merge(&base, &eng, &base.clone())[2].1, "org.telegram");
     }
 
     #[test]

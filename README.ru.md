@@ -18,8 +18,9 @@ Sway, river, KDE). Часть рабочего стола [yami](https://github.
 - Разметка: перо, рамка, стрелка, маркер, мозаика, чтобы спрятать лишнее, номерки; шесть цветов и
   три толщины; отмена и повтор.
 - Пипетка с лупой: цвет под курсором как `#rrggbb` в буфер обмена.
-- Текст из выделения (tesseract, английский и русский на одной картинке) и QR-коды (zbar) в буфер
-  обмена.
+- Текст из выделения (tesseract; английский, русский, украинский, португальский, испанский,
+  немецкий, французский и польский, хоть несколько на одной картинке) и QR-коды (zbar) в буфер
+  обмена. Недостающий язык скачивается один раз из tessdata_fast, со сверкой sha256 и без sudo.
 - Скопировать, сохранить в папку или «сохранить как» через диалог yami-files (или zenity);
   уведомление с миниатюрой и кнопками «открыть» и «папка».
 
@@ -40,8 +41,7 @@ chmod +x yami-shot
 `cargo build --release --locked` и `target/release/yami-shot install`. Библиотека рисования yami-px
 приходит при сборке из репозитория [yami](https://github.com/Trendorin/yami).
 
-`yami-shot deps` — что берётся из системы: grim и wl-clipboard; по желанию tesseract с данными `eng`
-и `rus` (текст), zbar (QR), yami-files или zenity («сохранить как»). `yami-shot uninstall` убирает
+`yami-shot deps` — что берётся из системы: grim и wl-clipboard; по желанию tesseract (текст), zbar (QR), yami-files или zenity («сохранить как»). `yami-shot uninstall` убирает
 всё обратно.
 
 ## Как пользоваться
@@ -64,7 +64,8 @@ hl.bind("SHIFT + Print", hl.dsp.exec_cmd("yami-shot screen"))
 
 ```sh
 yami-shot [area|window|screen] [--delay СЕКУНДЫ]   # второй запуск закрывает открытый оверлей
-yami-shot ocr ФАЙЛ                                 # текст с картинки в stdout
+yami-shot ocr ФАЙЛ [--lang eng+rus]                # текст с картинки в stdout
+yami-shot ocr --setup                              # скачать недостающие языки (без sudo)
 yami-shot shot -o ПАПКА                            # оверлей в PNG без Wayland
 ```
 
