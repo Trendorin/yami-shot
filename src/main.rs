@@ -12,6 +12,7 @@ mod draw;
 mod i18n;
 mod notify;
 mod ocr;
+mod panel;
 mod snap;
 mod tess;
 
@@ -119,8 +120,12 @@ fn shot(args: &[String]) -> i32 {
     let mut ic = icons::Icons::new("");
     let t0 = std::time::Instant::now();
     let mut bad = 0;
-    for (name, edit) in [("pick", false), ("edit", true)] {
-        let sn = snap::Snap::mock(w, h, edit, &look.theme, frame_px.clone());
+    for (name, edit, pop) in [("pick", false, panel::Pop::None), ("edit", true, panel::Pop::None), ("colors", true, panel::Pop::Colors), ("items", true, panel::Pop::Items)] {
+        let mut sn = snap::Snap::mock(w, h, edit, &look.theme, frame_px.clone());
+        sn.pop = pop;
+        if pop == panel::Pop::Items {
+            sn.hide = ["count", "qr"].map(String::from).to_vec();
+        }
         let mut buf = vec![0u32; (w * h) as usize];
         let mut ui = ui::Ui { cv: gfx::Canvas::new(&mut buf, w, h), f: &mut fonts, ic: &mut ic, t: look.theme, zones: vec![], ptr: None, down: false, anim: false, blink: false, tr: i18n::tr };
         draw::draw(&mut ui, &sn, true, t0, "", w, h);

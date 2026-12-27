@@ -15,8 +15,11 @@ no yami shell needed.
 
 - An area, a window (on niri, Hyprland and Sway) or a whole screen, on every monitor at once, HiDPI and fractional
   scales included (1.25 cuts exactly what you selected).
-- Marks: pen, frame, arrow, marker, mosaic to hide things, numbered dots, in six colours and three
-  widths; undo and redo.
+- Marks: pen, frame, arrow, marker, mosaic to hide things, numbered dots, in three widths; undo and
+  redo.
+- Eight quick colours on the panel and a palette of 72 more behind them; any colour can be taken right from the
+  screen. A chosen one stays on the panel.
+- The panel is yours: the ⚙ button shows and hides its items.
 - A colour picker with a loupe: the colour under the cursor as `#rrggbb` into the clipboard.
 - Text from the selection (tesseract; English, Russian, Ukrainian, Portuguese, Spanish, German,
   French and Polish, several on the same picture) and QR codes (zbar) into the clipboard. A language
@@ -92,6 +95,8 @@ yami-shot shot -o DIR                              # the overlay as PNG without 
 | `notify` | `true` | a notification with the picture |
 | `delay` | `3` | the seconds of the ◷ timer button |
 | `prefix` | `yami` | the start of the file name |
+| `hide` | `[]` | items off the panel: `pen` `rect` `arrow` `marker` `mosaic` `count` `pick` `colors` `sizes` `undo` `ocr` `qr` `copy` `save` `saveas` `close` |
+| `colors` | `[]` | your quick colours by place, `#rrggbb`; an empty string keeps the usual one |
 
 ## Look and themes
 

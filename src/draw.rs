@@ -1,5 +1,5 @@
 // Отрисовка оверлея скриншотов: метки (общие для экрана и сохранённого файла), замороженный
-// экран с выделением, лупа, верхняя панель и панель инструментов с подсказками.
+// экран с выделением, лупа и верхняя панель (панель инструментов — panel.rs).
 
 use crate::snap::*;
 use std::time::Instant;
@@ -12,6 +12,10 @@ use yami_px::ui::{Cur, Tone};
 pub enum Act {
     Block,
     Btn(&'static str),
+    /// быстрый цвет по номеру, цвет палитры, пункт панели (вкл/выкл)
+    Quick(usize),
+    Color(u32),
+    Item(&'static str),
 }
 
 impl yami_px::ui::Action for Act {
@@ -135,12 +139,16 @@ pub fn paint(cv: &mut Canvas, fonts: &mut font::Fonts, m: &Mark, base: &Img, o: 
 }
 
 // ── отрисовка оверлея ──────────────────────────────────────────────────────
-pub fn draw(ui: &mut Ui, sn: &Snap, loupe_on: bool, started: Instant, out: &str, w: i32, h: i32) {
+/// шаг ползущей рамки
+pub const ANTS: std::time::Duration = std::time::Duration::from_millis(70);
+
+/// true — на экране ползущая рамка: следующий шаг через ANTS
+pub fn draw(ui: &mut Ui, sn: &Snap, loupe_on: bool, started: Instant, out: &str, w: i32, h: i32) -> bool {
     let t = ui.t;
-    let Some(img) = sn.imgs.get(out) else { return };
+    let Some(img) = sn.imgs.get(out) else { return false };
     // вспышка догорела, а курсор ещё в углу (snap_tick): оверлей прозрачен — виден живой экран
     if sn.flash.is_some_and(|f| f.elapsed().as_millis() >= crate::snap::FLASH) {
-        return;
+        return false;
     }
     if img.w == w && img.h == h {
         ui.cv.blit(img, 0, 0);
@@ -152,7 +160,7 @@ pub fn draw(ui: &mut Ui, sn: &Snap, loupe_on: bool, started: Instant, out: &str,
         let k = 1.0 - (f.elapsed().as_millis() as f32 / 260.0).min(1.0);
         ui.cv.fill(R::new(0, 0, w, h), C(0xffffffff).alpha(0.85 * k));
         ui.anim = true;
-        return;
+        return false;
     }
     let sel = sn.cur_sel(out);
     let veil = t.bg.alpha(0.52);
@@ -176,7 +184,8 @@ pub fn draw(ui: &mut Ui, sn: &Snap, loupe_on: bool, started: Instant, out: &str,
             _ => ui.cv.fill(R::new(0, y, w, 1), C(0xff000000).alpha(0.16)),
         }
     }
-    let ph = (started.elapsed().as_millis() / 70) as i32;
+    let ph = (started.elapsed().as_millis() / ANTS.as_millis()) as i32;
+    let mut crawl = false;
     // режим «окно»: окно под курсором
     if sn.mode == Mode::Window && sn.drag.is_none() {
         if let Some((_, px, py)) = sn.ptr.as_ref().filter(|p| p.0 == out) {
@@ -184,6 +193,7 @@ pub fn draw(ui: &mut Ui, sn: &Snap, loupe_on: bool, started: Instant, out: &str,
                 if sel.map(|s| s != *r).unwrap_or(true) {
                     ui.cv.fill(*r, t.red.alpha(0.12));
                     ui.cv.ants(*r, t.ember, 4, ph);
+                    crawl = true;
                     let tw = ui.f.width(PX, title).min(r.w - 20) + 20;
                     let tr = R::new(r.x + 8, r.y + 8, tw, 24);
                     ui.cv.pxbox(tr, &BoxStyle::new(t.panel.alpha(0.95), t.red).shadow(2));
@@ -200,7 +210,7 @@ pub fn draw(ui: &mut Ui, sn: &Snap, loupe_on: bool, started: Instant, out: &str,
         }
         ui.cv.pop_clip();
         ui.cv.ants(R::new(r.x - 1, r.y - 1, r.w + 2, r.h + 2), t.ember, 4, ph);
-        ui.anim = true;
+        crawl = true;
         if sn.tool == Tool::Select || sn.drag.is_some() {
             for hr in handles(r) {
                 ui.cv.fill(hr, C::hex(0x0b0909));
@@ -214,14 +224,14 @@ pub fn draw(ui: &mut Ui, sn: &Snap, loupe_on: bool, started: Instant, out: &str,
         let lr = R::new(r.x, ly, sw, 22);
         ui.cv.pxbox(lr, &BoxStyle::new(t.panel.alpha(0.95), t.border));
         ui.cv.text_center(ui.f, PX, lr, &s, t.text);
-        toolbar(ui, sn, r, w, h);
+        crate::panel::draw(ui, sn, r, w, h);
     } else {
         top_bar(ui, sn, w);
     }
     // перекрестье и лупа
     if let Some((_, px, py)) = sn.ptr.as_ref().filter(|p| p.0 == out) {
         let (px, py) = (*px, *py);
-        let on_bar = ui.zones.iter().any(|z| matches!(z.act, Act::Btn(_)) && z.r.contains(px as f64, py as f64));
+        let on_bar = ui.zones.iter().any(|z| z.act != Act::Block && z.r.contains(px as f64, py as f64));
         if sel.is_none() && sn.mode == Mode::Area {
             for x in (0..w).step_by(6) {
                 ui.cv.fill(R::new(x, py, 3, 1), t.ember.alpha(0.55));
@@ -230,7 +240,9 @@ pub fn draw(ui: &mut Ui, sn: &Snap, loupe_on: bool, started: Instant, out: &str,
                 ui.cv.fill(R::new(px, y, 1, 3), t.ember.alpha(0.55));
             }
         }
-        if loupe_on && !on_bar && sn.drag.map(|d| !matches!(d, Drag::Move(..) | Drag::Draw)).unwrap_or(true) {
+        // выделение готово — лупа больше не нужна (она закрывала панель), кроме выбора цвета с экрана
+        let idle = sel.is_none() || sn.grab || sn.tool == Tool::Pick;
+        if loupe_on && !on_bar && sn.drag.map(|d| !matches!(d, Drag::Move(..) | Drag::Draw)).unwrap_or(idle) {
             loupe(ui, img, px, py, w, h);
         }
     }
@@ -248,6 +260,7 @@ pub fn draw(ui: &mut Ui, sn: &Snap, loupe_on: bool, started: Instant, out: &str,
     if let Some(bg) = ui.zones.pop() {
         ui.zones.insert(0, bg);
     }
+    crawl
 }
 
 pub(crate) fn loupe(ui: &mut Ui, img: &Img, px: i32, py: i32, w: i32, h: i32) {
@@ -314,112 +327,4 @@ pub(crate) fn top_bar(ui: &mut Ui, sn: &Snap, w: i32) {
     let hr = R::new((w - hw) / 2, r.bottom() + 8, hw, 24);
     ui.cv.pxbox(hr, &BoxStyle::new(t.bg.alpha(0.85), C(0)));
     ui.text_center(PX, hr, hint, t.text_dim);
-}
-
-pub(crate) fn toolbar(ui: &mut Ui, sn: &Snap, sel: R, w: i32, h: i32) {
-    let t = ui.t;
-    let bs = 30;
-    let colors = Snap::colors(&t);
-    let n_tools = TOOLS.len() as i32;
-    let extra = sn.ocr as i32 + sn.qr as i32;
-    let tw = 8 + n_tools * (bs + 2) + 10 + 6 * 22 + 10 + 3 * (bs + 2) + 10 + (5 + extra) * (bs + 2) + 4;
-    let th = 44;
-    let mut x = sel.x + (sel.w - tw) / 2;
-    x = x.clamp(6, (w - tw - 6).max(6));
-    let mut y = sel.bottom() + 10;
-    if y + th > h - 6 {
-        y = sel.y - th - 34;
-        if y < 6 {
-            y = sel.bottom() - th - 10;
-        }
-    }
-    let r = R::new(x, y, tw, th);
-    ui.cv.pxbox(r, &BoxStyle::new(t.panel.alpha(0.97), t.border.lerp(t.red, 0.5)).shadow(4));
-    ui.zone(r, Act::Btn("none"), Cur::Default);
-    let by = r.y + 7;
-    let mut bx = r.x + 8;
-    for (tool, icon, act, _) in TOOLS {
-        ui.button(R::new(bx, by, bs, bs), "", icon, Tone::Ghost, sn.tool == *tool, true, Act::Btn(act));
-        bx += bs + 2;
-    }
-    bx += 4;
-    ui.cv.fill(R::new(bx, by + 4, 1, bs - 8), t.border);
-    bx += 6;
-    for (i, c) in colors.iter().enumerate() {
-        let cr = R::new(bx + 2, by + 6, 18, 18);
-        let hov = ui.hover(cr);
-        if sn.color == i {
-            ui.cv.outline(R::new(cr.x - 3, cr.y - 3, cr.w + 6, cr.h + 6), t.ember, 2);
-        } else if hov {
-            ui.cv.outline(R::new(cr.x - 2, cr.y - 2, cr.w + 4, cr.h + 4), t.border, 1);
-        }
-        ui.cv.fill(cr, *c);
-        ui.cv.outline(cr, C::hex(0x0b0909), 1);
-        ui.zone(R::new(cr.x - 2, cr.y - 4, 22, 26), Act::Btn(COLOR_ACTS[i]), Cur::Pointer);
-        bx += 22;
-    }
-    bx += 4;
-    ui.cv.fill(R::new(bx, by + 4, 1, bs - 8), t.border);
-    bx += 6;
-    // толщина: три точки разного размера
-    for (k, sz) in [(0, 2), (1, 4), (2, 8)] {
-        let br = R::new(bx, by, bs, bs);
-        let on = sn.size == [2, 4, 8][k];
-        ui.button(br, "", "", Tone::Ghost, on, true, Act::Btn(["s:2", "s:4", "s:8"][k]));
-        let d = sz.max(2);
-        ui.cv.fill(R::new(br.x + (bs - d) / 2, br.y + (bs - d) / 2, d, d), if on { C(0xffffffff) } else { t.text_dim });
-        bx += bs + 2;
-    }
-    bx += 4;
-    ui.cv.fill(R::new(bx, by + 4, 1, bs - 8), t.border);
-    bx += 6;
-    let mut acts: Vec<(&str, &str, bool)> = vec![("left", "undo", !sn.marks.is_empty())];
-    // распознать: текст (tesseract) и QR (zbarimg) — только если они есть
-    if sn.ocr {
-        acts.push(("text", "ocr", true));
-    }
-    if sn.qr {
-        acts.push(("qr", "qr", true));
-    }
-    acts.extend([("copy", "copy", true), ("down", "save", true), ("folder", "saveas", true), ("close", "close", true)]);
-    for (icon, act, on) in acts {
-        let tone = if act == "save" { Tone::Primary } else { Tone::Ghost };
-        ui.button(R::new(bx, by, bs, bs), "", icon, tone, false, on && !sn.busy, Act::Btn(act));
-        bx += bs + 2;
-    }
-    // подсказка к кнопке под курсором
-    if let Some((_, px, py)) = &sn.ptr {
-        let tip = ui.zones.iter().rev().find(|z| z.r.contains(*px as f64, *py as f64)).and_then(|z| match &z.act {
-            Act::Btn(a) => tip_of(a),
-            _ => None,
-        });
-        if let Some(tip) = tip {
-            let tw2 = ui.w(PX, tip) + 18;
-            let tr = R::new((*px - tw2 / 2).clamp(4, (w - tw2 - 4).max(4)), if r.y > 40 { r.y - 28 } else { r.bottom() + 6 }, tw2, 22);
-            ui.cv.pxbox(tr, &BoxStyle::new(t.panel, t.red));
-            ui.text_center(PX, tr, tip, t.text);
-        }
-    }
-}
-
-pub(crate) fn tip_of(a: &str) -> Option<&'static str> {
-    Some(match a {
-        "t:select" => "выделение · 1",
-        "t:pen" => "перо · 2",
-        "t:rect" => "рамка · 3",
-        "t:arrow" => "стрелка · 4",
-        "t:marker" => "маркер · 5",
-        "t:mosaic" => "мозаика · 6",
-        "t:count" => "номерок · 7",
-        "t:pick" => "пипетка: цвет в буфер · 8",
-        "ocr" => "текст в буфер (tesseract)",
-        "qr" => "QR-код в буфер",
-        "undo" => "отменить · ctrl+z",
-        "copy" => "в буфер · ctrl+c",
-        "save" => "сохранить · enter",
-        "saveas" => "сохранить как… · ctrl+s",
-        "close" => "отмена · esc",
-        "s:2" | "s:4" | "s:8" => "толщина · колесо",
-        _ => return None,
-    })
 }

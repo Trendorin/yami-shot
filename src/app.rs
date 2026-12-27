@@ -60,6 +60,8 @@ struct Out {
     configured: bool,
     dirty: bool,
     frame_pending: bool,
+    /// шаг ползущей рамки уже назначен (таймер)
+    crawl: bool,
     anim: bool,
 }
 
@@ -237,7 +239,7 @@ impl App {
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(if keyboard { KeyboardInteractivity::Exclusive } else { KeyboardInteractivity::None });
         layer.commit();
-        self.surfs.push(Out { id, name: name.to_string(), layer, w: 0, h: 0, pool: None, zones: vec![], configured: false, dirty: true, frame_pending: false, anim: false });
+        self.surfs.push(Out { id, name: name.to_string(), layer, w: 0, h: 0, pool: None, zones: vec![], configured: false, dirty: true, frame_pending: false, anim: false, crawl: false });
     }
 
     /// закрыть оверлей; процесс выйдет, когда кончится работа в нитях
@@ -325,20 +327,31 @@ impl App {
         buf.fill(0);
         let ptr = self.ptr.filter(|p| p.0 == s.id).map(|p| (p.1, p.2));
         let down = self.press.as_ref().is_some_and(|p| p.0 == s.id);
+        let crawl;
         {
             let mut ui: Ui = yami_px::ui::Ui { cv: Canvas::new(buf, w, h), f: &mut self.fonts, ic: &mut self.icons, t: self.look.theme, zones: vec![], ptr, down, anim: false, blink: false, tr: crate::i18n::tr };
-            draw::draw(&mut ui, sn, self.cfg.loupe, self.t0, &s.name, w, h);
+            crawl = draw::draw(&mut ui, sn, self.cfg.loupe, self.t0, &s.name, w, h);
             s.zones = std::mem::take(&mut ui.zones);
             s.anim = ui.anim;
         }
         let surf = s.layer.wl_surface().clone();
         surf.damage_buffer(0, 0, w, h);
-        if s.anim {
-            surf.frame(&self.qh, surf.clone());
-            s.frame_pending = true;
-        }
+        // следующий кадр — когда монитор покажет этот: мышь шлёт движения до 1000 раз в секунду
+        surf.frame(&self.qh, surf.clone());
+        s.frame_pending = true;
         let _ = buffer.attach_to(&surf);
         surf.commit();
+        if crawl && !s.crawl {
+            // рамка ползёт раз в ANTS: рисовать весь экран на каждый кадр монитора незачем
+            s.crawl = true;
+            let id = s.id;
+            let _ = self.handle.insert_source(Timer::from_duration(draw::ANTS), move |_, _, app: &mut App| {
+                for s in app.surfs.iter_mut().filter(|s| s.id == id) {
+                    (s.crawl, s.dirty) = (false, true);
+                }
+                TimeoutAction::Drop
+            });
+        }
     }
 
     fn zone_at(&self, id: u32, x: f64, y: f64) -> Option<Zone<Act>> {
@@ -363,7 +376,7 @@ impl App {
     fn on_pointer(&mut self, e: &PointerEvent) {
         let Some(id) = self.surf_id(&e.surface) else { return };
         let (x, y) = e.position;
-        let on_btn = self.zone_at(id, x, y).is_some_and(|z| matches!(z.act, Act::Btn(_)));
+        let on_btn = self.zone_at(id, x, y).is_some_and(|z| z.act != Act::Block);
         let took = match e.kind {
             PointerEventKind::Motion { .. } => self.snap_pointer(id, 0, x, y, 0, on_btn),
             PointerEventKind::Press { button, .. } => self.snap_pointer(id, 1, x, y, button, on_btn),
@@ -414,9 +427,7 @@ impl App {
             PointerEventKind::Release { .. } => {
                 if let Some((pid, a)) = self.press.take() {
                     if pid == id && self.zone_at(id, x, y).is_some_and(|z| z.act == a) {
-                        if let Act::Btn(b) = a {
-                            self.snap_btn(b);
-                        }
+                        self.snap_act(&a);
                     }
                 }
             }

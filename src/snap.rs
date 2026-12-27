@@ -43,7 +43,6 @@ pub const TOOLS: &[(Tool, &str, &str, &str)] = &[
     (Tool::Count, "count", "t:count", "номерок"),
     (Tool::Pick, "drop", "t:pick", "пипетка"),
 ];
-pub(crate) const COLOR_ACTS: [&str; 6] = ["c:0", "c:1", "c:2", "c:3", "c:4", "c:5"];
 
 #[derive(Clone, Debug)]
 pub struct Mark {
@@ -69,7 +68,13 @@ pub struct Snap {
     pub sel: Option<(String, R)>,
     pub(crate) drag: Option<Drag>,
     pub tool: Tool,
-    pub color: usize,
+    /// быстрые цвета панели и какой выбран
+    pub quick: [C; crate::panel::QUICK],
+    pub slot: usize,
+    /// что убрано с панели, что над ней раскрыто; следующий щелчок берёт цвет с экрана
+    pub hide: Vec<String>,
+    pub pop: crate::panel::Pop,
+    pub grab: bool,
     pub size: i32,
     pub marks: Vec<Mark>,
     pub redo: Vec<Mark>,
@@ -85,8 +90,12 @@ pub struct Snap {
 }
 
 impl Snap {
-    pub fn colors(t: &yami_px::theme::Theme) -> [C; 6] {
-        [t.red, C::hex(0xffffff), C::hex(0x0b0909), t.ok, t.warn, C::hex(0x3a9fd0)]
+    /// цвет точки снимка под курсором: снимок в физических пикселях, масштаб бывает дробным (1.25)
+    fn color_at(&self, out: &str, (x, y): (f64, f64), (w, h): (i32, i32)) -> Option<u32> {
+        let img = self.imgs.get(out).filter(|i| i.w > 0 && i.h > 0 && i.px.len() >= (i.w as usize) * (i.h as usize))?;
+        let px = ((x * img.w as f64 / w.max(1) as f64) as i32).clamp(0, img.w - 1);
+        let py = ((y * img.h as f64 / h.max(1) as f64) as i32).clamp(0, img.h - 1);
+        Some(img.px[(py * img.w + px) as usize] & 0xffffff)
     }
     pub(crate) fn cur_sel(&self, out: &str) -> Option<R> {
         self.sel.as_ref().filter(|s| s.0 == out).map(|s| s.1)
@@ -117,7 +126,7 @@ impl Snap {
         let p = |x: i32, y: i32| (k(x), k(y));
         let mut imgs = HashMap::new();
         imgs.insert(String::new(), Rc::new(Img { w, h, px }));
-        let colors = Snap::colors(t);
+        let colors = crate::panel::defaults(t);
         let marks = if edit {
             vec![
                 Mark { tool: Tool::Rect, pts: vec![p(330, 250), p(620, 380)], color: colors[0], size: 4, n: 0 },
@@ -135,7 +144,11 @@ impl Snap {
             sel: if edit { Some((String::new(), R::new(k(200), k(160), k(800), k(360)))) } else { None },
             drag: None,
             tool: if edit { Tool::Arrow } else { Tool::Select },
-            color: 0,
+            quick: colors,
+            slot: 0,
+            hide: vec![],
+            pop: Default::default(),
+            grab: false,
             size: 4,
             marks,
             redo: vec![],
@@ -304,7 +317,7 @@ impl App {
             return;
         }
         let outs: Vec<String> = imgs.keys().cloned().collect();
-        let mut sn = Snap { imgs: imgs.into_iter().map(|(k, v)| (k, Rc::new(v))).collect(), mode, sel: None, drag: None, tool: Tool::Select, color: 0, size: 4, marks: vec![], redo: vec![], ptr: None, flash: None, wins, busy: false, hint: None, ocr: yami_px::paths::find_exe("tesseract").is_some(), qr: yami_px::paths::find_exe("zbarimg").is_some() };
+        let mut sn = Snap { imgs: imgs.into_iter().map(|(k, v)| (k, Rc::new(v))).collect(), mode, sel: None, drag: None, tool: Tool::Select, quick: crate::panel::quick(&self.cfg.colors, &self.look.theme), slot: 0, hide: self.cfg.hide.clone(), pop: Default::default(), grab: false, size: 4, marks: vec![], redo: vec![], ptr: None, flash: None, wins, busy: false, hint: None, ocr: yami_px::paths::find_exe("tesseract").is_some(), qr: yami_px::paths::find_exe("zbarimg").is_some() };
         let focus = self.focus_out(&outs);
         if mode == Mode::Screen {
             let (w, h) = self.output_size(&focus);
@@ -344,7 +357,6 @@ impl App {
         if w <= 0 || h <= 0 {
             return false;
         }
-        let colors = Snap::colors(&self.look.theme);
         let Some(sn) = &mut self.snap else { return false };
         let (xi, yi) = ((x as i32).clamp(0, w - 1), (y as i32).clamp(0, h - 1));
         if sn.flash.is_some() || sn.busy {
@@ -401,6 +413,19 @@ impl App {
                 if on_btn {
                     return false;
                 }
+                // взять цвет с экрана — в выбранное место панели
+                if sn.grab {
+                    sn.grab = false;
+                    if let Some(c) = sn.color_at(&out, (x, y), (w, h)).filter(|_| button == 0x110) {
+                        self.snap_color(c);
+                    }
+                    return true;
+                }
+                // щелчок мимо раскрытого закрывает его и больше ничего
+                if sn.pop != crate::panel::Pop::None {
+                    sn.pop = crate::panel::Pop::None;
+                    return true;
+                }
                 if button == 0x111 {
                     // ПКМ: снять выделение / выйти
                     if sn.sel.is_some() && sn.mode != Mode::Screen {
@@ -413,11 +438,7 @@ impl App {
                 }
                 let sel = sn.cur_sel(&out);
                 if sn.tool == Tool::Pick {
-                    // цвет точки снимка: снимок в физических пикселях, масштаб бывает дробным (1.25)
-                    if let Some(img) = sn.imgs.get(&out).filter(|i| i.w > 0 && i.h > 0 && i.px.len() >= (i.w as usize) * (i.h as usize)) {
-                        let px = ((x * img.w as f64 / w.max(1) as f64) as i32).clamp(0, img.w - 1);
-                        let py = ((y * img.h as f64 / h.max(1) as f64) as i32).clamp(0, img.h - 1);
-                        let c = img.px[(py * img.w + px) as usize] & 0xffffff;
+                    if let Some(c) = sn.color_at(&out, (x, y), (w, h)) {
                         copy_text(&format!("#{c:06x}"));
                         self.snap_hint(&crate::tf!("цвет #{:06x} скопирован", "colour #{:06x} copied", "cor #{:06x} copiada", c));
                     }
@@ -433,7 +454,7 @@ impl App {
                             sn.drag = Some(Drag::Move(xi - r.x, yi - r.y, r));
                         } else {
                             let n = sn.marks.iter().filter(|m| m.tool == Tool::Count).count() as u32 + 1;
-                            sn.marks.push(Mark { tool: sn.tool, pts: vec![(xi, yi)], color: colors[sn.color], size: if sn.tool == Tool::Marker { 14 } else { sn.size }, n });
+                            sn.marks.push(Mark { tool: sn.tool, pts: vec![(xi, yi)], color: sn.quick[sn.slot], size: if sn.tool == Tool::Marker { 14 } else { sn.size }, n });
                             sn.redo.clear();
                             sn.drag = if sn.tool == Tool::Count { None } else { Some(Drag::Draw) };
                         }
@@ -493,19 +514,75 @@ impl App {
         }
     }
 
+    /// выбран цвет: рисуем им; из палитры и с экрана он ещё и остаётся на панели на своём месте
+    fn snap_color(&mut self, c: u32) {
+        let Some(sn) = &mut self.snap else { return };
+        sn.quick[sn.slot] = C::hex(c);
+        let slot = sn.slot;
+        if self.cfg.colors.len() <= slot {
+            self.cfg.colors.resize(slot + 1, String::new());
+        }
+        self.cfg.colors[slot] = format!("#{c:06x}");
+        self.cfg.colors.truncate(crate::panel::QUICK);
+        self.cfg.save();
+        self.snap_inks();
+    }
+
+    /// цвет нужен тому, что рисует: выделение и мозаика — без цвета
+    fn snap_inks(&mut self) {
+        if let Some(sn) = self.snap.as_mut().filter(|s| matches!(s.tool, Tool::Select | Tool::Mosaic | Tool::Pick)) {
+            sn.tool = Tool::Pen;
+        }
+        self.dirty();
+    }
+
+    /// щелчок по зоне панели
+    pub fn snap_act(&mut self, a: &crate::draw::Act) {
+        use crate::draw::Act;
+        match a {
+            Act::Block => {}
+            Act::Btn(b) => self.snap_btn(b),
+            Act::Quick(i) => {
+                if let Some(sn) = &mut self.snap {
+                    sn.slot = (*i).min(sn.quick.len() - 1);
+                }
+                self.snap_inks();
+            }
+            Act::Color(c) => self.snap_color(*c),
+            Act::Item(k) => {
+                match self.cfg.hide.iter().position(|h| h == k) {
+                    Some(i) => drop(self.cfg.hide.remove(i)),
+                    None => self.cfg.hide.push(k.to_string()),
+                }
+                self.cfg.save();
+                if let Some(sn) = &mut self.snap {
+                    sn.hide = self.cfg.hide.clone();
+                }
+                self.dirty();
+            }
+        }
+    }
+
     pub fn snap_btn(&mut self, a: &str) {
         let Some(sn) = &mut self.snap else { return };
         if let Some(t) = TOOLS.iter().find(|t| t.2 == a) {
             sn.tool = t.0;
-        } else if let Some(c) = a.strip_prefix("c:") {
-            sn.color = c.parse().unwrap_or(0);
-            if sn.tool == Tool::Select || sn.tool == Tool::Mosaic {
-                sn.tool = Tool::Pen;
-            }
         } else if let Some(s) = a.strip_prefix("s:") {
             sn.size = s.parse().unwrap_or(4);
         } else {
+            use crate::panel::Pop;
             match a {
+                "colors" => sn.pop = if sn.pop == Pop::Colors { Pop::None } else { Pop::Colors },
+                "items" => sn.pop = if sn.pop == Pop::Items { Pop::None } else { Pop::Items },
+                "grab" => {
+                    (sn.grab, sn.pop) = (true, Pop::None);
+                    self.snap_hint("щёлкни по цвету на экране");
+                }
+                "reset" => {
+                    sn.quick = crate::panel::defaults(&self.look.theme);
+                    self.cfg.colors.clear();
+                    self.cfg.save();
+                }
                 "m:area" => sn.mode = Mode::Area,
                 "m:window" => sn.mode = Mode::Window,
                 "m:screen" => sn.mode = Mode::Screen,
@@ -543,7 +620,7 @@ impl App {
 
     pub fn snap_key(&mut self, e: &KeyEvent) {
         let (ctrl, shift) = (self.mods.ctrl, self.mods.shift);
-        let ptr_w = self.snap.as_ref().and_then(|s| s.ptr.as_ref()).map(|p| self.output_size(&p.0).0).unwrap_or(1);
+        let ptr_at = self.snap.as_ref().and_then(|s| s.ptr.as_ref()).map(|p| self.output_size(&p.0)).unwrap_or((1, 1));
         let Some(sn) = &mut self.snap else { return };
         // снимок уже сделан (вспышка) или ждёт диалога: второй пробел, enter или автоповтор
         // клавиши не делают второй снимок (#13)
@@ -558,7 +635,9 @@ impl App {
         };
         match e.keysym {
             Keysym::Escape => {
-                if sn.sel.is_some() && sn.mode != Mode::Screen && !sn.marks.is_empty() {
+                if sn.grab || sn.pop != crate::panel::Pop::None {
+                    (sn.grab, sn.pop) = (false, crate::panel::Pop::None);
+                } else if sn.sel.is_some() && sn.mode != Mode::Screen && !sn.marks.is_empty() {
                     sn.marks.clear();
                 } else if sn.sel.is_some() && sn.mode == Mode::Area {
                     sn.sel = None;
@@ -637,10 +716,7 @@ impl App {
                     }
                     // без выделения — цвет под курсором
                     if let Some((o, x, y)) = sn.ptr.clone() {
-                        if let Some(img) = sn.imgs.get(&o).filter(|i| i.w > 0 && i.h > 0 && i.px.len() >= (i.w as usize) * (i.h as usize)) {
-                            let k = img.w as f32 / ptr_w.max(1) as f32;
-                            let (cx, cy) = ((x as f32 * k) as i32, (y as f32 * k) as i32);
-                            let c = img.px[(cy.clamp(0, img.h - 1) * img.w + cx.clamp(0, img.w - 1)) as usize] & 0xffffff;
+                        if let Some(c) = sn.color_at(&o, (x as f64, y as f64), ptr_at) {
                             copy_text(&format!("#{c:06x}"));
                             self.snap_hint(&crate::tf!("цвет #{:06x} скопирован", "colour #{:06x} copied", "cor #{:06x} copiada", c));
                         }

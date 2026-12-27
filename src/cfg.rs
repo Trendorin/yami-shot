@@ -19,11 +19,15 @@ pub struct Cfg {
     pub confirm: String,
     /// начало имени файла
     pub prefix: String,
+    /// чего нет на панели (panel::ITEMS)
+    pub hide: Vec<String>,
+    /// свои быстрые цвета, #rrggbb по местам; пустая строка — цвет темы
+    pub colors: Vec<String>,
 }
 
 impl Default for Cfg {
     fn default() -> Cfg {
-        Cfg { dir: String::new(), copy: true, save: true, loupe: true, notify: true, delay: 3, confirm: "space".into(), prefix: "yami".into() }
+        Cfg { dir: String::new(), copy: true, save: true, loupe: true, notify: true, delay: 3, confirm: "space".into(), prefix: "yami".into(), hide: vec![], colors: vec![] }
     }
 }
 
