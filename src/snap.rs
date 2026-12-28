@@ -631,6 +631,8 @@ impl App {
         let raw = match e.keysym.key_char().filter(|ch| ch.is_ascii()).map(|ch| ch.to_ascii_lowercase()) {
             Some('z') => 44, Some('y') => 21, Some('c') => 46, Some('s') => 31, Some('f') => 33, Some('w') => 17,
             Some('1') => 2, Some('2') => 3, Some('3') => 4, Some('4') => 5, Some('5') => 6, Some('6') => 7, Some('7') => 8, Some('8') => 9,
+            // другая латинская буква — не сочетание: по месту клавиши она попала бы на чужое
+            Some('a'..='z') => 0,
             _ => e.raw_code,
         };
         match e.keysym {
