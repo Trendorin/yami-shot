@@ -11,7 +11,6 @@ mod app;
 mod cap;
 mod cfg;
 mod draw;
-mod drop;
 mod enc;
 mod i18n;
 mod mkv;
@@ -241,7 +240,7 @@ fn shot(args: &[String]) -> i32 {
                 recui::edge(&mut ui, sw, sh, true);
             }
             drop(ui);
-            for p in yami_px::gfx::fit_report().into_iter().filter(|p| !(recui::wet(n) && p.starts_with("past the edge"))) {
+            for p in yami_px::gfx::fit_report().into_iter() {
                 println!("  layout [record-panel {n}]: {p}");
                 bad += 1;
             }

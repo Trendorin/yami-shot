@@ -1,11 +1,10 @@
-// Вид записи: пульт с таймером, рамка вокруг области и отсчёт — те же капли, что на панели (drop.rs). Всё
+// Вид записи: пульт с таймером, рамка вокруг области и отсчёт — та же полоса с кнопками, что у снимка. Всё
 // считается от размеров монитора и области и лежит снаружи неё — в кадр не попадает.
 
-use crate::drop;
 use crate::enc::Fmt;
 use yami_px::font::{self, PX};
-use yami_px::gfx::R;
-use yami_px::ui::Cur;
+use yami_px::gfx::{BoxStyle, BAYER, C, R};
+use yami_px::ui::{Cur, Tone};
 
 /// что нажали на пульте
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -55,14 +54,14 @@ pub struct View {
 
 /// место вокруг пульта под тень
 pub const PAD: i32 = 6;
-const W: i32 = 258;
-const H: i32 = 42;
-/// щель между каплями пульта
-const GAP: i32 = 4;
+const W: i32 = 232;
+const H: i32 = 44;
+/// кнопка пульта
+const BS: i32 = 30;
 /// поверхность пульта
 pub const PILL: (i32, i32) = (W + PAD * 2, H + PAD * 2);
 /// поверхность отсчёта
-pub const COUNT: (i32, i32) = (140, 140);
+pub const COUNT: (i32, i32) = (116, 116);
 /// толщина полос рамки
 const EDGE: i32 = 4;
 
@@ -120,69 +119,87 @@ pub fn bytes(n: u64) -> String {
     }
 }
 
+/// точка записи: круглая в гладком виде, клетками в пиксельном
+pub fn dot<A: yami_px::ui::Action>(ui: &mut yami_px::ui::Ui<A>, r: R, c: C) {
+    if ui.cv.style.smooth {
+        return ui.cv.rounded(r, r.w / 2, c);
+    }
+    let n = (r.w / 6).max(1);
+    ui.cv.set(R::new(r.x + n, r.y, r.w - 2 * n, r.h), c);
+    ui.cv.set(R::new(r.x, r.y + n, r.w, r.h - 2 * n), c);
+}
+
 /// пульт целиком: k — проявление (1 — виден весь)
 pub fn pill(ui: &mut Ui, v: &View, k: f32) {
     let t = ui.t;
     let r = R::new(PAD, PAD, W, H);
+    let done = matches!(v.stage, Stage::Done(_)) && !v.ask;
+    let line = if done { t.ok } else { t.border.lerp(t.red, 0.5) };
+    ui.cv.pxbox(r, &BoxStyle::new(t.panel.alpha(0.98), line).shadow(3));
     ui.zone(r, Act::Block, Cur::Default);
-    let back = t.panel.alpha(0.98);
-    // капли слева направо, щели между ними прозрачны
-    let part = |x: i32, w: i32| R::new(r.x + x, r.y, w, H);
-    let last = part(W - 38, 38);
-    let main = part(0, W - 38 - GAP);
+    // кнопки справа налево: n-я с края
+    let btn = |n: i32| R::new(r.right() - 7 - BS - n * (BS + 2), r.y + 7, BS, BS);
+    let sep = |ui: &mut Ui, n: i32| ui.cv.fill(R::new(btn(n).x - 6, r.y + 11, 1, BS - 8), t.border);
+    let left = r.x + 14;
     if v.ask {
-        let q = part(0, 134);
-        drop::body(ui, q, back, t.red, 3);
-        ui.text_center(PX, q.inset(4), "удалить?", t.text_hi);
-        drop::button(ui, part(134 + GAP, 66), "trash", Some(t.red), true, Act::Drop);
-        drop::button(ui, part(W - 50, 50), "undo", None, true, Act::Keep);
+        sep(ui, 1);
+        ui.text_in(PX, R::new(left, r.y, btn(1).x - 8 - left, H), "удалить?", t.text_hi);
+        ui.button(btn(1), "", "trash", Tone::Primary, false, true, Act::Drop);
+        ui.button(btn(0), "", "undo", Tone::Ghost, false, true, Act::Keep);
         return ui.cv.dissolve(k, 2);
     }
     match &v.stage {
         Stage::Wait | Stage::Rec | Stage::Pause => {
             let (rec, pause) = (v.stage == Stage::Rec, v.stage == Stage::Pause);
-            let q = part(0, 118);
-            drop::body(ui, q, back, if pause { t.border } else { t.red }, 3);
-            let mark = R::new(q.x + 16, q.y + (H - 12) / 2, 12, 12);
+            let mark = R::new(left, r.y + (H - 12) / 2, 12, 12);
             if pause {
                 ui.cv.icon("pause", mark.x - 1, mark.y - 1, 2, t.text_dim);
             } else {
-                // точка дышит шагами таймера: ради неё одной экран каждый кадр не тревожим
-                let on = rec && v.beat % 2 == 0;
-                drop::dot(ui, mark, if on { t.red } else { t.red.lerp(t.panel, 0.4) }, if on { 1.0 } else { 0.0 });
+                // точка мигает шагами таймера: ради неё одной экран каждый кадр не тревожим
+                dot(ui, mark, if rec && v.beat % 2 == 0 { t.red } else { t.red.lerp(t.panel, 0.55) });
             }
-            ui.text_in(PX, R::new(q.x + 40, q.y, q.w - 46, H), &time(v.secs), if rec { t.text_hi } else { t.text_dim });
+            ui.text_in(PX, R::new(left + 22, r.y, btn(2).x - 8 - left - 22, H), &time(v.secs), if rec { t.text_hi } else { t.text_dim });
             let on = v.stage != Stage::Wait;
-            drop::button(ui, part(118 + GAP, 40), if pause { "play" } else { "pause" }, None, on, Act::Pause);
-            drop::button(ui, part(158 + 2 * GAP, 50), "stop", Some(t.red), on, Act::Stop);
-            drop::button(ui, last, "close", None, true, Act::Drop);
+            sep(ui, 2);
+            ui.button(btn(2), "", if pause { "play" } else { "pause" }, Tone::Ghost, false, on, Act::Pause);
+            ui.button(btn(1), "", "stop", if on { Tone::Primary } else { Tone::Ghost }, false, on, Act::Stop);
+            ui.button(btn(0), "", "close", Tone::Ghost, false, true, Act::Drop);
         }
         Stage::Save(p) => {
-            drop::body(ui, main, back, t.red, 3);
-            // капля наполняется, надпись под жидкостью меняет цвет
-            let wet = drop::liquid(ui, main, *p, v.time.unwrap_or(0.0), t.red);
-            ui.anim |= v.time.is_some();
+            sep(ui, 0);
+            let w = btn(0).x - 14 - left;
             let name = if v.fmt == Fmt::Gif { "делаю GIF" } else { "сохраняю" };
-            let share = (*p >= 0.0).then(|| format!("{}%", (p.min(1.0) * 100.0) as i32));
-            for (clip, c) in std::iter::once((main, t.text)).chain(wet.into_iter().map(|w| (w, t.on_accent))) {
-                ui.cv.push_clip(clip);
-                ui.text_in(PX, R::new(main.x + 16, main.y, 130, H), name, c);
-                if let Some(s) = &share {
-                    ui.text_right(PX, R::new(main.right() - 66, main.y, 50, H), s, c);
-                }
-                ui.cv.pop_clip();
+            ui.text_in(PX, R::new(left, r.y + 6, w, 18), name, t.text);
+            if *p >= 0.0 {
+                ui.text_right(PX, R::new(left, r.y + 6, w, 18), &format!("{}%", (p.min(1.0) * 100.0) as i32), t.red);
             }
-            drop::button(ui, last, "close", None, true, Act::Drop);
+            bar(ui, R::new(left, r.y + 28, w, 8), *p, v);
+            ui.button(btn(0), "", "close", Tone::Ghost, false, true, Act::Drop);
         }
         Stage::Done(s) => {
-            drop::body(ui, r, back, t.ok, 3);
-            let m = R::new(r.x + 10, r.y + 9, 24, H - 18);
-            drop::core(ui, m, t.ok.alpha(0.22));
-            ui.cv.icon("check", m.x + 5, m.y + (m.h - 14) / 2, 2, t.ok);
-            ui.text_in(PX, R::new(m.right() + 12, r.y, r.right() - m.right() - 22, H), s, t.text_hi);
+            ui.cv.icon("check", left, r.y + (H - 14) / 2, 2, t.ok);
+            ui.text_in(PX, R::new(left + 24, r.y, r.right() - left - 34, H), s, t.text_hi);
         }
     }
     ui.cv.dissolve(k, 2);
+}
+
+/// шкала сохранения клетками, как у громкости; доля неизвестна — по ней ходит огонёк в четыре клетки
+fn bar(ui: &mut Ui, r: R, share: f32, v: &View) {
+    const N: i32 = 16;
+    let t = ui.t;
+    if share >= 0.0 {
+        return ui.cv.gauge(r, N, share, t.red, t.surface_hi, 2);
+    }
+    ui.cv.gauge(r, N, 0.0, t.red, t.surface_hi, 2);
+    let far = N - 4;
+    let step = v.time.map_or(v.beat as i32 * 2, |s| (s * 14.0) as i32).rem_euclid(2 * far);
+    let at = if step > far { 2 * far - step } else { step };
+    ui.anim |= v.time.is_some();
+    let x = |i: i32| r.x + (r.w + 2) * i / N;
+    ui.cv.push_clip(R::new(x(at), r.y, x(at + 4) - 2 - x(at), r.h));
+    ui.cv.gauge(r, N, 1.0, t.red, t.surface_hi, 2);
+    ui.cv.pop_clip();
 }
 
 /// полоса рамки: по краям уголки во всю толщину, между ними линия — у пиксельного вида клетками; на
@@ -205,58 +222,29 @@ pub fn edge(ui: &mut Ui, w: i32, h: i32, live: bool) {
     }
 }
 
-/// отсчёт: цифра в круге, кольцо вокруг тает; k — проявление новой цифры, gone — доля прошедшей секунды
+/// отсчёт: цифра на плашке, под ней клетки секунд гаснут одна за другой; k — проявление новой цифры,
+/// gone — доля прошедшей секунды
 pub fn count(ui: &mut Ui, left: u32, of: u32, k: f32, gone: f32) {
     let t = ui.t;
-    let smooth = ui.cv.style.smooth;
     let (w, h) = COUNT;
     let r = R::new(PAD, PAD, w - PAD * 2, h - PAD * 2);
-    let share = (left as f32 - gone.clamp(0.0, 1.0)) / of.max(1) as f32;
-    // круг и кольцо одними и теми же клетками: крупными или в точку со сглаженным краем
-    let step = if smooth { 1 } else { drop::CELL };
-    let (mid, out) = (r.w as f32 / 2.0, r.w as f32 / 2.0 - 1.0);
-    let soft = |d: f32| if smooth { (d + 0.5).clamp(0.0, 1.0) } else { f32::from(d > 0.0) };
-    for y in (0..r.h).step_by(step as usize) {
-        for x in (0..r.w).step_by(step as usize) {
-            let (dx, dy) = (x as f32 + step as f32 / 2.0 - mid, y as f32 + step as f32 / 2.0 - mid);
-            let far = dx.hypot(dy);
-            let disc = soft(out - far);
-            if disc <= 0.0 {
-                continue;
-            }
-            let q = R::new(r.x + x, r.y + y, step, step);
-            ui.cv.fill(q, t.panel.alpha(0.96 * disc));
-            let ring = soft(out - 5.0 - far).min(soft(far - (out - 13.0)));
-            if ring > 0.0 {
-                // от верха по часовой стрелке
-                let turn = (dx.atan2(-dy) / std::f32::consts::TAU).rem_euclid(1.0);
-                let lit = turn < share;
-                let c = if !lit { t.surface } else if share - turn < 0.04 && !smooth { t.ember } else { t.red };
-                ui.cv.fill(q, c.alpha(ring));
-            }
-        }
-    }
-    let s = left.to_string();
-    let d = r.inset(20);
-    ui.cv.text_center(ui.f, font::px(if left > 9 { 48 } else { 64 }), d, &s, t.text_hi);
-    // проявляется только цифра: подложка под ней стоит
+    ui.cv.pxbox(r, &BoxStyle::new(t.panel.alpha(0.97), t.border.lerp(t.red, 0.5)).shadow(4));
+    let d = R::new(r.x + 12, r.y + 8, r.w - 24, r.h - 34);
+    ui.cv.text_center(ui.f, font::px(if left > 9 { 48 } else { 64 }), d, &left.to_string(), t.text_hi);
+    // проявляется только цифра: плашка под ней стоит
     if k < 1.0 {
         for y in (d.y..d.bottom()).step_by(4) {
             for x in (d.x..d.right()).step_by(4) {
-                let th = (yami_px::gfx::BAYER[(y / 4 % 4) as usize][(x / 4 % 4) as usize] as f32 + 0.5) / 16.0;
-                let far = (x as f32 + 2.0 - r.x as f32 - mid).hypot(y as f32 + 2.0 - r.y as f32 - mid);
-                if th < 1.0 - k && far < out - 15.0 {
+                let th = (BAYER[(y / 4 % 4) as usize][(x / 4 % 4) as usize] as f32 + 0.5) / 16.0;
+                if th < 1.0 - k {
                     ui.cv.set(R::new(x, y, 4, 4).inter(&d), t.panel);
                 }
             }
         }
     }
+    let share = (left as f32 - gone.clamp(0.0, 1.0)) / of.max(1) as f32;
+    ui.cv.gauge(R::new(r.x + 12, r.bottom() - 20, r.w - 24, 8), of.clamp(1, 10) as i32, share, t.red, t.surface_hi, 2);
     ui.zone(r, Act::Now, Cur::Pointer);
-}
-
-/// надпись под жидкостью рисуется кусками: край куска — не обрезанный текст
-pub fn wet(n: usize) -> bool {
-    n == 4 || n == 5
 }
 
 /// снимок пульта на поверхность w×h для `shot`

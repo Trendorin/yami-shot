@@ -672,7 +672,7 @@ impl App {
                 Kind::Count => {
                     if let Some((n, at)) = self.left {
                         let k = since(at);
-                        // без анимаций кольцо убывает раз в секунду
+                        // без анимаций клетки гаснут раз в секунду
                         ui.anim = ms > 0.0;
                         let gone = if ms > 0.0 { at.elapsed().as_secs_f32() } else { 0.0 };
                         recui::count(&mut ui, n, self.plan.cfg.rec_count.min(10), k, gone);
