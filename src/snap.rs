@@ -320,7 +320,7 @@ impl App {
             return;
         }
         let outs: Vec<String> = imgs.keys().cloned().collect();
-        let mut sn = Snap { imgs: imgs.into_iter().map(|(k, v)| (k, Rc::new(v))).collect(), mode, sel: None, drag: None, tool: Tool::Select, quick: crate::panel::quick(&self.cfg.colors, &self.look.theme), slot: 0, hide: self.cfg.hide.clone(), pop: Default::default(), grab: false, size: 4, marks: vec![], redo: vec![], ptr: None, flash: None, wins, busy: false, hint: None, ocr: yami_px::paths::find_exe("tesseract").is_some(), qr: yami_px::paths::find_exe("zbarimg").is_some(), rec: rec.then(|| Box::new(crate::recbar::Rec::new(&self.cfg))) };
+        let mut sn = Snap { imgs: imgs.into_iter().map(|(k, v)| (k, Rc::new(v))).collect(), mode, sel: None, drag: None, tool: Tool::Select, quick: crate::panel::quick(&self.cfg.colors, &self.look.theme), slot: 0, hide: self.cfg.hide.clone(), pop: Default::default(), grab: false, size: 4, marks: vec![], redo: vec![], ptr: None, flash: None, wins, busy: false, hint: None, ocr: yami_px::paths::find_exe("tesseract").is_some(), qr: yami_px::paths::find_exe("zbarimg").is_some(), rec: rec.then(|| Box::new(crate::recbar::Rec::new(&self.cfg, self.look.dur(160.0)))) };
         let focus = self.focus_out(&outs);
         if mode == Mode::Screen {
             let (w, h) = self.output_size(&focus);
@@ -575,7 +575,7 @@ impl App {
         if crate::recbar::click(&mut self.cfg, a) {
             self.cfg.save();
             if let Some(r) = &mut sn.rec {
-                r.cfg = self.cfg.clone();
+                r.take(&self.cfg);
             }
             return self.dirty();
         }
@@ -762,7 +762,7 @@ impl App {
     /// снимок ↔ запись; выделенное остаётся
     fn rec_mode(&mut self) {
         let Some(sn) = &mut self.snap else { return };
-        sn.rec = if sn.rec.is_some() { None } else { Some(Box::new(crate::recbar::Rec::new(&self.cfg))) };
+        sn.rec = if sn.rec.is_some() { None } else { Some(Box::new(crate::recbar::Rec::new(&self.cfg, self.look.dur(160.0)))) };
         (sn.tool, sn.pop, sn.grab) = (Tool::Select, crate::panel::Pop::None, false);
         self.dirty();
     }

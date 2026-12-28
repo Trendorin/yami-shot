@@ -1,30 +1,67 @@
-// Панель записи под выделением: формат, кадры, звук, курсор и кнопка «запись». Что выбрано — остаётся
-// в shot.json, следующая запись начинается с одной клавиши. Тесно — панель складывается в две строки.
+// Панель записи под выделением: капли с форматом, кадрами, звуком и большая капля «запись». Что выбрано —
+// остаётся в shot.json, следующая запись начинается с одной клавиши. Тесно — капли встают в две строки.
 
 use crate::draw::{Act, Ui};
+use crate::drop;
 use crate::enc::Fmt;
+use std::time::Instant;
 use yami_px::font::PX;
-use yami_px::gfx::{BoxStyle, C, R};
-use yami_px::ui::{Cur, Tone};
+use yami_px::gfx::R;
+use yami_px::ui::Cur;
 
 /// режим записи: настройки на панели и есть ли чем писать звук
 pub struct Rec {
     pub cfg: crate::cfg::Cfg,
     pub sound: bool,
+    /// сколько длится движение, мс; 0 — без анимаций
+    ms: f32,
+    /// капли вырастают, когда режим включили
+    born: Instant,
+    /// откуда переезжает подсветка: формат, кадры, когда нажали
+    from: (usize, usize, Instant),
 }
 
 impl Rec {
-    pub fn new(cfg: &crate::cfg::Cfg) -> Rec {
-        Rec { cfg: cfg.clone(), sound: yami_px::paths::find_exe("parec").is_some() }
+    pub fn new(cfg: &crate::cfg::Cfg, ms: f32) -> Rec {
+        Rec::with(cfg, ms, yami_px::paths::find_exe("parec").is_some())
+    }
+
+    pub fn with(cfg: &crate::cfg::Cfg, ms: f32, sound: bool) -> Rec {
+        let (f, n) = picked(cfg);
+        Rec { cfg: cfg.clone(), sound, ms, born: Instant::now(), from: (f, n, Instant::now()) }
+    }
+
+    /// выбрали другое: подсветка поедет со старого места
+    pub fn take(&mut self, cfg: &crate::cfg::Cfg) {
+        let (f, n) = picked(&self.cfg);
+        self.from = (f, n, Instant::now());
+        self.cfg = cfg.clone();
+    }
+
+    fn since(&self, t: Instant, wait: f32) -> f32 {
+        if self.ms <= 0.0 { 1.0 } else { ((t.elapsed().as_secs_f32() * 1000.0 - wait) / self.ms).clamp(0.0, 1.0) }
     }
 }
 
+/// какие по счёту формат и кадры выбраны; кадров не из списка нет ни у одной кнопки
+fn picked(c: &crate::cfg::Cfg) -> (usize, usize) {
+    let f = Fmt::from_id(&c.rec_format);
+    let gif = f == Fmt::Gif;
+    let now = if gif { c.gif_fps } else { c.rec_fps };
+    (FMTS.iter().position(|x| x.1 == f).unwrap_or(0), rates(gif).iter().position(|x| x.1 == now).unwrap_or(usize::MAX))
+}
+
+const FMTS: [(&str, Fmt, &str); 3] = [("MP4", Fmt::Mp4, "r:mp4"), ("WebM", Fmt::Webm, "r:webm"), ("GIF", Fmt::Gif, "r:gif")];
+/// капля: высота, поле до кнопок, щель между каплями
+const H: i32 = 44;
+const IN: i32 = 7;
+const GAP: i32 = 8;
 const BS: i32 = 30;
-const STEP: i32 = BS + 2;
-const GAP: i32 = 10;
-const FMT: i32 = 60;
-const FPS: i32 = 36;
-const GO: i32 = 116;
+const FMT: i32 = 58;
+const FPS: i32 = 38;
+const EAR: i32 = 34;
+/// ширины капель: формат, кадры, звук и курсор, запись, снимок и выход
+const DROPS: [i32; 5] = [3 * FMT + 2 * IN, 3 * FPS + 2 * IN, 3 * EAR + 2 * IN, 134, 2 * EAR + 2 * IN];
 
 /// кадры на выбор: гифке больше 25 не нужно, видео — меньше 15
 fn rates(gif: bool) -> [(&'static str, u32, &'static str); 3] {
@@ -68,77 +105,117 @@ fn ears(s: &str) -> (bool, bool) {
 
 /// место панели: под выделением, над ним, внутри у нижнего края; одна строка или две
 fn place(sel: R, w: i32, h: i32) -> (R, bool) {
-    let one = 16 + 3 * (FMT + 2) + GAP + 3 * (FPS + 2) + GAP + 3 * STEP + GAP + GO + 2 + 2 * STEP - 2;
-    let two = one > w - 12;
-    let tw = if two { 16 + 3 * (FMT + 2) + GAP + 3 * (FPS + 2) - 2 } else { one };
-    let tw = tw.max(if two { 16 + 3 * STEP + GAP + GO + 2 + 2 * STEP - 2 } else { 0 });
-    let th = if two { 44 + STEP + 2 } else { 44 };
+    let wide = |l: &[i32]| l.iter().sum::<i32>() + (l.len() as i32 - 1) * GAP;
+    let two = wide(&DROPS) > w - 12;
+    let tw = if two { wide(&DROPS[..2]).max(wide(&DROPS[2..])) } else { wide(&DROPS) };
+    let th = if two { 2 * H + GAP } else { H };
     let x = (sel.x + (sel.w - tw) / 2).clamp(6, (w - tw - 6).max(6));
-    let mut y = sel.bottom() + 10;
+    let mut y = sel.bottom() + 12;
     if y + th > h - 6 {
-        y = sel.y - th - 34;
+        y = sel.y - th - 36;
         if y < 6 {
-            y = (sel.bottom() - th - 10).min(h - th - 10).max(6);
+            y = (sel.bottom() - th - 12).min(h - th - 10).max(6);
         }
     }
     (R::new(x, y, tw, th), two)
+}
+
+/// ряд равных кнопок в капле: подсветка выбранной переезжает от прежней
+fn row(ui: &mut Ui, r: R, w: i32, l: &[(&str, &'static str)], on: usize, from: usize, k: f32) {
+    let t = ui.t;
+    let at = |i: usize| R::new(r.x + IN + i as i32 * w, r.y + IN, w, BS);
+    if on < l.len() {
+        let mut q = at(on);
+        if k < 1.0 && from < l.len() {
+            let x = at(from).x;
+            q.x = x + ((q.x - x) as f32 * drop::ease(k)) as i32 / 2 * 2;
+            ui.anim = true;
+        }
+        drop::core(ui, q, t.red);
+        drop::deep(ui, q, t.blood);
+    }
+    for (i, (name, act)) in l.iter().enumerate() {
+        drop::chip(ui, at(i), name, "", (i == on).then_some(t.on_accent), true, Act::Btn(act));
+    }
 }
 
 pub fn draw(ui: &mut Ui, rec: &Rec, sel: R, w: i32, h: i32) -> R {
     let t = ui.t;
     let c = &rec.cfg;
     let (r, two) = place(sel, w, h);
-    ui.cv.pxbox(r, &BoxStyle::new(t.panel.alpha(0.97), t.red).shadow(4));
     ui.zone(r, Act::Btn("none"), Cur::Default);
-    let (mut bx, mut by) = (r.x + 8, r.y + 7);
-    let line = |ui: &mut Ui, bx: &mut i32, by: i32| {
-        ui.cv.fill(R::new(*bx + 3, by + 4, 1, BS - 8), t.border);
-        *bx += GAP;
-    };
-    let fmt = Fmt::from_id(&c.rec_format);
-    for (name, f, act) in [("MP4", Fmt::Mp4, "r:mp4"), ("WebM", Fmt::Webm, "r:webm"), ("GIF", Fmt::Gif, "r:gif")] {
-        ui.button(R::new(bx, by, FMT, BS), name, "", Tone::Ghost, fmt == f, true, Act::Btn(act));
-        bx += FMT + 2;
+    // места капель: строка или две, каждая по середине
+    let mut spots = [R::default(); 5];
+    let cut = if two { 2 } else { DROPS.len() };
+    for (j, line) in [0..cut, cut..DROPS.len()].into_iter().enumerate().filter(|l| !l.1.is_empty()) {
+        let l = &DROPS[line.clone()];
+        let mut x = r.x + (r.w - l.iter().sum::<i32>() - (l.len() as i32 - 1) * GAP) / 2;
+        for i in line {
+            spots[i] = R::new(x, r.y + j as i32 * (H + GAP), DROPS[i], H);
+            x += DROPS[i] + GAP;
+        }
     }
-    line(ui, &mut bx, by);
-    let gif = fmt == Fmt::Gif;
-    let now = if gif { c.gif_fps } else { c.rec_fps };
-    for (name, n, act) in rates(gif) {
-        ui.button(R::new(bx, by, FPS, BS), name, "", Tone::Ghost, n == now, true, Act::Btn(act));
-        bx += FPS + 2;
+    let gif = Fmt::from_id(&c.rec_format) == Fmt::Gif;
+    let (fmt, fps) = picked(c);
+    let slide = rec.since(rec.from.2, 0.0);
+    for (i, r) in spots.into_iter().enumerate() {
+        // капли набухают одна за другой, надписи появляются на готовых
+        let k = rec.since(rec.born, i as f32 * rec.ms * 0.22);
+        let go = i == 3;
+        let hov = go && ui.hover(r);
+        let fill = if !go { t.panel.alpha(0.98) } else if hov { t.red.lerp(t.ember, 0.45) } else { t.red };
+        let line = if go { t.red.lerp(t.ember, 0.6) } else { t.border.lerp(t.red, 0.35) };
+        if k < 1.0 {
+            ui.anim = true;
+            let q = drop::grow(r, drop::ease(k));
+            if !q.empty() {
+                drop::body(ui, q, fill, line, 0);
+            }
+            continue;
+        }
+        let d = i32::from(hov && ui.down) * 2;
+        let q = R::new(r.x + d, r.y + d, r.w, r.h);
+        drop::body(ui, q, fill, line, 4 - d);
+        let ear = |i: i32| R::new(r.x + IN + i * EAR, r.y + IN, EAR, BS);
+        match i {
+            0 => row(ui, r, FMT, &FMTS.map(|x| (x.0, x.2)), fmt, rec.from.0, slide),
+            1 => row(ui, r, FPS, &rates(gif).map(|x| (x.0, x.2)), fps, rec.from.1, slide),
+            2 => {
+                // гифка немая, без parec звука нет: кнопки видны, но не нажимаются
+                let can = rec.sound && !gif;
+                let (sys, mic) = ears(&c.rec_sound);
+                for (i, (icon, off, on, can, act)) in [("speaker", "mute", sys, can, "r:sys"), ("mic", "mic", mic, can, "r:mic"), ("cursor", "cursor", c.rec_cursor, true, "r:cur")].into_iter().enumerate() {
+                    let on = on && can;
+                    let q = ear(i as i32);
+                    drop::chip(ui, q, "", if on { icon } else { off }, on.then_some(t.ember), can, Act::Btn(act));
+                    // включённое подчёркнуто огоньком
+                    ui.cv.set(R::new(q.x + (q.w - 10) / 2, q.bottom() - 3, 10, 2), if on { t.red } else { t.border });
+                }
+            }
+            3 => {
+                drop::deep(ui, q, t.blood);
+                let name = "запись";
+                let tw = ui.w(PX, name).min(q.w - 40);
+                let x = q.x + (q.w - tw - 24) / 2;
+                let glow = if rec.ms > 0.0 { 0.5 - 0.5 * (rec.born.elapsed().as_secs_f32() * 3.0).cos() } else { 0.5 };
+                drop::dot(ui, R::new(x, q.y + (q.h - 12) / 2, 12, 12), t.on_accent, glow);
+                ui.text_in(PX, R::new(x + 24, q.y, q.right() - x - 28, q.h), name, t.on_accent);
+                ui.zone(r, Act::Btn("rec:go"), Cur::Pointer);
+            }
+            _ => {
+                drop::chip(ui, ear(0), "", "camera", None, true, Act::Btn("rec"));
+                drop::chip(ui, ear(1), "", "close", None, true, Act::Btn("close"));
+            }
+        }
     }
-    if two {
-        (bx, by) = (r.x + 8, by + STEP + 2);
-    } else {
-        line(ui, &mut bx, by);
-    }
-    // гифка немая, без parec звука нет: кнопки видны, но не нажимаются
-    let can = rec.sound && !gif;
-    let (sys, mic) = ears(&c.rec_sound);
-    for (icon, off, on, can, act) in [("speaker", "mute", sys, can, "r:sys"), ("mic", "mic", mic, can, "r:mic"), ("cursor", "cursor", c.rec_cursor, true, "r:cur")] {
-        ui.button(R::new(bx, by, BS, BS), "", if on && can { icon } else { off }, Tone::Ghost, on && can, can, Act::Btn(act));
-        bx += STEP;
-    }
-    line(ui, &mut bx, by);
-    // кнопка с точкой записи: рисуется как обычная, точка — своя
-    let go = R::new(bx, by, GO, BS);
-    ui.button(go, "", "", Tone::Primary, false, true, Act::Btn("rec:go"));
-    let name = "запись";
-    let tw = ui.w(PX, name);
-    let x = go.x + (go.w - tw - 20) / 2;
-    crate::recui::dot(ui, R::new(x, go.y + 9, 12, 12), t.on_accent);
-    ui.text_in(PX, R::new(x + 20, go.y, go.right() - x - 22, go.h), name, t.on_accent);
-    bx += GO + 2;
-    ui.button(R::new(bx, by, BS, BS), "", "camera", Tone::Ghost, false, true, Act::Btn("rec"));
-    ui.button(R::new(bx + STEP, by, BS, BS), "", "close", Tone::Ghost, false, true, Act::Btn("close"));
     r
 }
 
 /// переключатель «запись» в верхней полосе и на панели снимка: красная точка
 pub fn toggle(ui: &mut Ui, r: R, on: bool) {
-    ui.button(r, "", "", Tone::Ghost, on, true, Act::Btn("rec"));
-    let c: C = ui.t.red;
-    crate::recui::dot(ui, R::new(r.x + (r.w - 12) / 2, r.y + (r.h - 12) / 2, 12, 12), c);
+    ui.button(r, "", "", yami_px::ui::Tone::Ghost, on, true, Act::Btn("rec"));
+    let c = ui.t.red;
+    drop::dot(ui, R::new(r.x + (r.w - 12) / 2, r.y + (r.h - 12) / 2, 12, 12), c, if on { 1.0 } else { 0.0 });
 }
 
 pub fn tip(a: &str) -> Option<&'static str> {

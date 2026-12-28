@@ -11,6 +11,7 @@ mod app;
 mod cap;
 mod cfg;
 mod draw;
+mod drop;
 mod enc;
 mod i18n;
 mod mkv;
@@ -196,7 +197,7 @@ fn shot(args: &[String]) -> i32 {
         let mut sn = snap::Snap::mock(w, h, edit, &look.theme, frame_px);
         if !rec.is_empty() {
             (sn.tool, sn.ptr) = (snap::Tool::Select, None);
-            sn.rec = Some(Box::new(recbar::Rec { cfg: cfg::Cfg { rec_format: rec.into(), rec_sound: "system".into(), ..Default::default() }, sound: true }));
+            sn.rec = Some(Box::new(recbar::Rec::with(&cfg::Cfg { rec_format: rec.into(), rec_sound: "system".into(), ..Default::default() }, 0.0, true)));
         }
         sn.pop = pop;
         if pop == Pop::Items {
@@ -222,17 +223,25 @@ fn shot(args: &[String]) -> i32 {
         let ((pw, ph), (cw, ch)) = (recui::PILL, recui::COUNT);
         let (w, h) = (pw + cw + 24, (ph * recui::BOARD as i32).max(ch) + 16);
         let mut all = vec![look.theme.bg.0 | 0xff000000; (w * h) as usize];
-        for n in 0..=recui::BOARD {
-            let (x, y, sw, sh) = if n < recui::BOARD { (8, 8 + n as i32 * ph, pw, ph) } else { (pw + 16, 8, cw, ch) };
+        // под отсчётом — рамка вокруг куска экрана
+        let frame = recui::edges(gfx::R::new(pw + 26, ch + 30, cw - 20, h - ch - 50), w, h);
+        for n in 0..=recui::BOARD + frame.len() {
+            let (x, y, sw, sh) = match n.checked_sub(recui::BOARD + 1) {
+                Some(i) => (frame[i].x, frame[i].y, frame[i].w, frame[i].h),
+                None if n < recui::BOARD => (8, 8 + n as i32 * ph, pw, ph),
+                None => (pw + 16, 8, cw, ch),
+            };
             let mut buf = vec![0u32; (sw * sh) as usize];
             let mut ui = ui::Ui { cv: gfx::Canvas::new(&mut buf, sw, sh), f: &mut fonts, ic: &mut ic, t: look.theme, zones: vec![], ptr: None, down: false, anim: false, blink: false, tr: i18n::tr };
             if n < recui::BOARD {
                 recui::board(&mut ui, n);
+            } else if n == recui::BOARD {
+                recui::count(&mut ui, 3, 4, 1.0, 0.3);
             } else {
-                recui::count(&mut ui, 3, 3, 1.0);
+                recui::edge(&mut ui, sw, sh, true);
             }
             drop(ui);
-            for p in yami_px::gfx::fit_report() {
+            for p in yami_px::gfx::fit_report().into_iter().filter(|p| !(recui::wet(n) && p.starts_with("past the edge"))) {
                 println!("  layout [record-panel {n}]: {p}");
                 bad += 1;
             }

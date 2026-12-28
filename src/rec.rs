@@ -281,7 +281,7 @@ pub fn run(out: &str, at: R, cfg: crate::cfg::Cfg, fmt: Fmt, look: Look, lock: O
         ctl: ctl.clone(),
         plan: Plan { out: out.to_string(), area: None, cfg, fmt },
         area: at,
-        view: View { stage: Stage::Wait, secs: 0, beat: 0, ask: false, fmt },
+        view: View { stage: Stage::Wait, secs: 0, beat: 0, ask: false, fmt, time: None },
         watch: Watch::default(),
         t0: Instant::now(),
         left: None,
@@ -672,12 +672,15 @@ impl App {
                 Kind::Count => {
                     if let Some((n, at)) = self.left {
                         let k = since(at);
-                        ui.anim = k < 1.0;
-                        recui::count(&mut ui, n, self.plan.cfg.rec_count.min(10), k);
+                        // без анимаций кольцо убывает раз в секунду
+                        ui.anim = ms > 0.0;
+                        let gone = if ms > 0.0 { at.elapsed().as_secs_f32() } else { 0.0 };
+                        recui::count(&mut ui, n, self.plan.cfg.rec_count.min(10), k, gone);
                     }
                 }
                 Kind::Pill => {
                     let k = self.fade.map_or(since(self.t0), |f| 1.0 - since(f));
+                    self.view.time = (ms > 0.0).then(|| self.t0.elapsed().as_secs_f32());
                     ui.anim = k < 1.0 && k > 0.0;
                     recui::pill(&mut ui, &self.view, k);
                 }
