@@ -852,7 +852,7 @@ mod tests {
 
     #[test]
     fn a_path_becomes_a_valid_uri() {
-        assert_eq!(uri(Path::new("/home/я/a b%.mp4")), "file:///home/%D1%8F/a%20b%25.mp4");
+        assert_eq!(uri(Path::new("/home/я/a b%.mp4")), "file:///home/%D1%8F/a%20b%25.mp4"); // i18n-ok
     }
 
     #[test]
