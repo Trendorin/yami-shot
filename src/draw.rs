@@ -205,7 +205,7 @@ pub fn draw(ui: &mut Ui, sn: &Snap, loupe_on: bool, started: Instant, out: &str,
     // метки
     if let Some(r) = sel {
         ui.cv.push_clip(r);
-        for m in &sn.marks {
+        for m in sn.marks.iter().filter(|_| sn.rec.is_none()) {
             paint(&mut ui.cv, ui.f, m, img, (0, 0), 1.0, img.w as f32 / w.max(1) as f32, t.on_accent);
         }
         ui.cv.pop_clip();
@@ -224,7 +224,13 @@ pub fn draw(ui: &mut Ui, sn: &Snap, loupe_on: bool, started: Instant, out: &str,
         let lr = R::new(r.x, ly, sw, 22);
         ui.cv.pxbox(lr, &BoxStyle::new(t.panel.alpha(0.95), t.border));
         ui.cv.text_center(ui.f, PX, lr, &s, t.text);
-        crate::panel::draw(ui, sn, r, w, h);
+        match &sn.rec {
+            Some(c) => {
+                let bar = crate::recbar::draw(ui, c, r, w, h);
+                crate::panel::tip(ui, sn, bar, w);
+            }
+            None => crate::panel::draw(ui, sn, r, w, h),
+        }
     } else {
         top_bar(ui, sn, w);
     }
@@ -308,7 +314,7 @@ pub(crate) fn top_bar(ui: &mut Ui, sn: &Snap, w: i32) {
     let t = ui.t;
     let modes = [(Mode::Area, "область", "crop_", "m:area"), (Mode::Window, "окно", "window", "m:window"), (Mode::Screen, "экран", "screen", "m:screen")];
     let bw = 112;
-    let tw = bw * 3 + 8 * 2 + 16 + 44;
+    let tw = bw * 3 + 8 * 2 + 16 + 78;
     let r = R::new((w - tw) / 2, 18, tw, 44);
     ui.cv.pxbox(r, &BoxStyle::new(t.panel.alpha(0.96), t.border.lerp(t.red, 0.5)).shadow(4));
     ui.zone(r, Act::Btn("none"), Cur::Default);
@@ -318,7 +324,11 @@ pub(crate) fn top_bar(ui: &mut Ui, sn: &Snap, w: i32) {
         ui.button(br, label, icon, Tone::Ghost, sn.mode == *m, true, Act::Btn(act));
     }
     ui.button(R::new(r.right() - 40, r.y + 7, 32, 30), "", "timer", Tone::Ghost, false, true, Act::Btn("delay"));
+    crate::recbar::toggle(ui, R::new(r.right() - 74, r.y + 7, 32, 30), sn.rec.is_some());
     let hint = match sn.mode {
+        Mode::Area if sn.rec.is_some() => "тяни — что записать · enter — весь экран · esc — отмена",
+        Mode::Window if sn.rec.is_some() => "щёлкни по окну, которое записать · esc — отмена",
+        Mode::Screen if sn.rec.is_some() => "enter — записать весь монитор · esc — отмена",
         Mode::Area => "тяни — выделить · enter — весь экран · esc — отмена",
         Mode::Window => "щёлкни по окну · enter — окно под курсором · esc — отмена",
         Mode::Screen => "щёлкни или enter — весь монитор · esc — отмена",

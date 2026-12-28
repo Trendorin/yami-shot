@@ -37,6 +37,7 @@ pub const ITEMS: &[Item] = &[
     item("copy", "copy", "в буфер", "copy"),
     item("save", "down", "сохранить", "save"),
     item("saveas", "folder", "сохранить как", "saveas"),
+    item("record", "", "запись", "rec"),
     item("close", "close", "закрыть", "close"),
 ];
 
@@ -184,6 +185,11 @@ pub fn draw(ui: &mut Ui, sn: &Snap, sel: R, w: i32, h: i32) {
         line(ui, &mut bx);
     }
     for it in acts {
+        if it.key == "record" {
+            crate::recbar::toggle(ui, R::new(bx, by, BS, BS), false);
+            bx += step;
+            continue;
+        }
         let tone = if it.key == "save" { Tone::Primary } else { Tone::Ghost };
         let on = !sn.busy && (it.key != "undo" || !sn.marks.is_empty());
         ui.button(R::new(bx, by, BS, BS), "", it.icon, tone, false, on, Act::Btn(it.act));
@@ -237,12 +243,13 @@ fn items_pop(ui: &mut Ui, sn: &Snap, r: R) {
     for (i, it) in ITEMS.iter().enumerate() {
         let b = R::new(r.x + 10 + i as i32 % 3 * 152, r.y + 34 + i as i32 / 3 * 32, 148, 28);
         let on = !sn.hide.iter().any(|h| h == it.key);
-        ui.button(b, it.name, if on { it.icon } else { "eye_off" }, if on { Tone::Plain } else { Tone::Ghost }, false, true, Act::Item(it.key));
+        let icon = if it.icon.is_empty() { "screen" } else { it.icon };
+        ui.button(b, it.name, if on { icon } else { "eye_off" }, if on { Tone::Plain } else { Tone::Ghost }, false, true, Act::Item(it.key));
     }
 }
 
 /// подсказка к кнопке под курсором
-fn tip(ui: &mut Ui, sn: &Snap, bar: R, w: i32) {
+pub fn tip(ui: &mut Ui, sn: &Snap, bar: R, w: i32) {
     let t = ui.t;
     let Some((_, px, py)) = &sn.ptr else { return };
     let tip = ui.zones.iter().rev().find(|z| z.r.contains(*px as f64, *py as f64)).and_then(|z| match &z.act {
@@ -277,7 +284,7 @@ fn tip_of(a: &str) -> Option<&'static str> {
         "saveas" => "сохранить как… · ctrl+s",
         "close" => "отмена · esc",
         "s:2" | "s:4" | "s:8" => "толщина · колесо",
-        _ => return None,
+        _ => return crate::recbar::tip(a),
     })
 }
 

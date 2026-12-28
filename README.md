@@ -24,6 +24,9 @@ no yami shell needed.
 - Text from the selection (tesseract; English, Russian, Ukrainian, Portuguese, Spanish, German,
   French and Polish, several on the same picture) and QR codes (zbar) into the clipboard. A language
   that is missing is downloaded once from tessdata_fast, checked by its sha256, without sudo.
+- Recording: the same selection to mp4, webm or a GIF (the record button of the panel or `yami-shot record`). A small panel with
+  the time, pause and stop, a countdown, sound of the system and the microphone. The graphics card compresses when it
+  can (VA-API, NVENC), a still screen costs nothing, and the finished file is in the clipboard. Needs ffmpeg.
 - Copy, save into a folder, or «save as» through yami-files' dialog (or zenity); a notification with
   a thumbnail and «open» and «folder» buttons.
 
@@ -44,7 +47,7 @@ into `~/.local` only after your yes (`--yes` takes the defaults).
 `cargo build --release --locked` and `target/release/yami-shot install`. The drawing library,
 yami-px, comes with the build from the [yami](https://github.com/Trendorin/yami) repository.
 
-`yami-shot deps` lists what it uses: grim and wl-clipboard; optional tesseract (text), zbar (QR), yami-files or zenity («save as»). `yami-shot uninstall` takes
+`yami-shot deps` lists what it uses: grim and wl-clipboard; optional ffmpeg (recording), tesseract (text), zbar (QR), yami-files or zenity («save as»). `yami-shot uninstall` takes
 everything back.
 
 ## Use
@@ -54,7 +57,7 @@ Bind it to a key in your compositor, for example in niri:
 ```kdl
 binds {
     Print { spawn "yami-shot"; }
-    Shift+Print { spawn "yami-shot" "screen"; }
+    Shift+Print { spawn "yami-shot" "record"; }
 }
 ```
 
@@ -62,11 +65,13 @@ or in Hyprland (`hyprland.lua`):
 
 ```lua
 hl.bind("Print", hl.dsp.exec_cmd("yami-shot"))
-hl.bind("SHIFT + Print", hl.dsp.exec_cmd("yami-shot screen"))
+hl.bind("SHIFT + Print", hl.dsp.exec_cmd("yami-shot record"))
 ```
 
 ```sh
 yami-shot [area|window|screen] [--delay SECONDS]   # a second start closes the open overlay
+yami-shot record [area|window|screen] [--mp4|--webm|--gif]   # a second start stops it, the file is ready
+yami-shot record stop|pause|cancel
 yami-shot ocr FILE [--lang eng+rus]                # the text of a picture to stdout
 yami-shot ocr --setup                              # download the languages it lacks (no sudo)
 yami-shot shot -o DIR                              # the overlay as PNG without Wayland
@@ -97,6 +102,16 @@ yami-shot shot -o DIR                              # the overlay as PNG without 
 | `prefix` | `yami` | the start of the file name |
 | `hide` | `[]` | items off the panel: `pen` `rect` `arrow` `marker` `mosaic` `count` `pick` `colors` `sizes` `undo` `ocr` `qr` `copy` `save` `saveas` `close` |
 | `colors` | `[]` | your quick colours by place, `#rrggbb`; an empty string keeps the usual one |
+| `recFormat` | `mp4` | recording: `mp4`, `webm`, `gif` |
+| `recFps`, `gifFps` | `30`, `15` | frames a second of a video and of a GIF |
+| `recQuality` | `normal` | `small`, `normal`, `high` |
+| `recSound` | `off` | `off`, `system`, `mic`, `both` |
+| `recCursor`, `recFrame` | `true` | the cursor in the recording; a frame around the area while it records |
+| `recCount`, `recNow` | `3`, `false` | countdown in seconds; start as soon as the area is selected |
+| `recEncoder` | `auto` | `auto`, `gpu`, `cpu` |
+| `recLimit` | `0` | stop after so many minutes; `0`: never |
+| `gifWidth`, `gifDither` | `800`, `pixel` | the widest a GIF gets (`0`: as on the screen); halftones `pixel`, `soft`, `off` |
+| `recDir` | empty | folder of the recordings; empty: `Videos/Recordings` |
 
 ## Look and themes
 

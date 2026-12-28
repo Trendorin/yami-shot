@@ -5,8 +5,8 @@ use yami_px::install::Spec;
 pub const SPEC: Spec = Spec {
     name: "yami-shot",
     version: env!("CARGO_PKG_VERSION"),
-    about: ["скриншоты: разметка, текст и QR со снимка", "screenshots: markup, text and QR from a shot", "capturas: anotações, texto e QR"], // i18n-ok
-    deps: "grim, wl-clipboard; optional: tesseract, zbar, yami-files or zenity",
+    about: ["скриншоты и запись экрана в видео и GIF", "screenshots and screen recording to video and GIF", "capturas e gravação da tela em vídeo e GIF"], // i18n-ok
+    deps: "grim, wl-clipboard; optional: ffmpeg (recording), pulseaudio utils (recording sound), tesseract, zbar, yami-files or zenity",
     assets: &[],
     choices: &[],
 };

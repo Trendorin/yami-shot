@@ -2,25 +2,35 @@
 // прочитать текст или QR. Работает сам по себе, на любом композиторе с layer-shell и screencopy.
 //
 //   yami-shot [area|window|screen] [--delay СЕК]
+//   yami-shot record [area|window|screen] [--gif]   запись; идёт запись — остановить
 //   yami-shot ocr ФАЙЛ                 текст с картинки
 //   yami-shot shot [-o ПАПКА] [--lang en]   снимки оверлея в PNG без Wayland
 
 mod setup;
 mod app;
+mod cap;
 mod cfg;
 mod draw;
+mod enc;
 mod i18n;
+mod mkv;
 mod notify;
 mod ocr;
 mod panel;
+mod rec;
+mod recbar;
+mod recui;
 mod snap;
 mod tess;
+mod yuv;
 
 use snap::Mode;
 use std::path::PathBuf;
 use yami_px::{font, gfx, icons, look, ui};
 
 const HELP: &str = "yami-shot [area|window|screen] [--delay SECONDS]
+yami-shot record [area|window|screen] [--mp4|--webm|--gif]   again: stop and save
+yami-shot record stop|pause|cancel
 yami-shot ocr FILE [--lang eng+rus]
 yami-shot ocr --setup
 yami-shot install|uninstall|deps
@@ -41,6 +51,7 @@ fn main() {
             "--version" => return println!("yami-shot {}", env!("CARGO_PKG_VERSION")),
             "-h" | "--help" | "help" => return println!("{HELP}"),
             "shot" => std::process::exit(shot(&args[1..])),
+            "record" => std::process::exit(record(&args[1..])),
             "ocr" => {
                 i18n::set(&look::Look::load("shot").lang);
                 std::process::exit(ocr::cli(&args[1..]));
@@ -55,20 +66,77 @@ fn main() {
             }
         }
     }
-    let Some(lock) = take_lock() else { return };
+    let Some(lock) = take_lock("yami-shot.lock", libc::SIGTERM) else { return };
     let look = look::Look::load("shot");
     i18n::set(&look.lang);
-    std::process::exit(app::run(mode, delay, look, cfg::Cfg::load(), lock));
+    std::process::exit(app::run(mode, false, delay, look, cfg::Cfg::load(), lock));
 }
 
-/// Один оверлей на сеанс: повторное нажатие закрывает открытый. None — так и вышло, этому процессу
+/// `record`: идёт запись — та же команда её останавливает; нет — выбрать, что записать, или писать сразу
+fn record(args: &[String]) -> i32 {
+    const LOCK: &str = "yami-shot-rec.lock";
+    let mut cfg = cfg::Cfg::load();
+    let mut mode = Mode::Area;
+    let mut at = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "area" => mode = Mode::Area,
+            "window" => mode = Mode::Window,
+            "screen" => mode = Mode::Screen,
+            "--mp4" | "--webm" | "--gif" => cfg.rec_format = a[2..].into(),
+            "--format" => cfg.rec_format = it.next().cloned().unwrap_or_default(),
+            "--at" => {
+                let out = it.next().cloned().unwrap_or_default();
+                let n: Vec<i32> = it.by_ref().take(4).filter_map(|v| v.parse().ok()).collect();
+                let [x, y, w, h] = n[..] else {
+                    eprintln!("yami-shot: --at OUTPUT X Y W H");
+                    return 2;
+                };
+                at = Some((out, gfx::R::new(x, y, w, h)));
+            }
+            "stop" | "pause" | "cancel" => {
+                let sig = match a.as_str() {
+                    "stop" => libc::SIGTERM,
+                    "pause" => libc::SIGUSR1,
+                    _ => libc::SIGUSR2,
+                };
+                // замок свободен — записи нет
+                return i32::from(take_lock(LOCK, sig).is_some());
+            }
+            other => {
+                eprintln!("yami-shot: unknown argument: {other}\n{HELP}");
+                return 2;
+            }
+        }
+    }
+    let look = look::Look::load("shot");
+    i18n::set(&look.lang);
+    let Some(lock) = take_lock(LOCK, libc::SIGTERM) else { return 0 };
+    if at.is_none() && mode == Mode::Screen {
+        at = Some((String::new(), gfx::R::default()));
+    }
+    match at {
+        Some((out, r)) => {
+            let fmt = enc::Fmt::from_id(&cfg.rec_format);
+            rec::run(&out, r, cfg, fmt, look, lock)
+        }
+        None => {
+            drop(lock);
+            let Some(lock) = take_lock("yami-shot.lock", libc::SIGTERM) else { return 0 };
+            app::run(mode, true, 0, look, cfg, lock)
+        }
+    }
+}
+
+/// Один оверлей (и одна запись) на сеанс: повторное нажатие закрывает открытый. None — так и вышло, этому процессу
 /// делать нечего; Some(None) — замка нет (нет XDG_RUNTIME_DIR), работаем без него
-fn take_lock() -> Option<Option<std::fs::File>> {
+fn take_lock(name: &str, sig: i32) -> Option<Option<std::fs::File>> {
     use std::io::{Read, Seek, Write};
     use std::os::unix::fs::OpenOptionsExt;
     use std::os::unix::io::AsRawFd;
     let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") else { return Some(None) };
-    let Ok(mut f) = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(PathBuf::from(dir).join("yami-shot.lock")) else { return Some(None) };
+    let Ok(mut f) = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(PathBuf::from(dir).join(name)) else { return Some(None) };
     // SAFETY: flock на своём открытом файле; снимается при закрытии
     if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         let mut s = String::new();
@@ -77,7 +145,7 @@ fn take_lock() -> Option<Option<std::fs::File>> {
             let same = pid > 1 && std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim() == "yami-shot");
             if same {
                 // SAFETY: сигнал подтверждённому процессу yami-shot из своего файла замка
-                unsafe { libc::kill(pid, libc::SIGTERM) };
+                unsafe { libc::kill(pid, sig) };
             }
         }
         return None;
@@ -120,10 +188,18 @@ fn shot(args: &[String]) -> i32 {
     let mut ic = icons::Icons::new("");
     let t0 = std::time::Instant::now();
     let mut bad = 0;
-    for (name, edit, pop) in [("pick", false, panel::Pop::None), ("edit", true, panel::Pop::None), ("colors", true, panel::Pop::Colors), ("items", true, panel::Pop::Items)] {
-        let mut sn = snap::Snap::mock(w, h, edit, &look.theme, frame_px.clone());
+    use panel::Pop;
+    for (name, edit, pop, rec) in [("pick", false, Pop::None, ""), ("edit", true, Pop::None, ""), ("colors", true, Pop::Colors, ""), ("items", true, Pop::Items, ""), ("record-pick", false, Pop::None, "mp4"), ("record", true, Pop::None, "mp4"), ("record-gif", true, Pop::None, "gif"), ("record-narrow", true, Pop::None, "mp4")] {
+        // узкий монитор: панель записи в две строки
+        let (w, h) = if name == "record-narrow" { (480, 800) } else { (w, h) };
+        let frame_px = frame_px.clone().filter(|_| name != "record-narrow");
+        let mut sn = snap::Snap::mock(w, h, edit, &look.theme, frame_px);
+        if !rec.is_empty() {
+            (sn.tool, sn.ptr) = (snap::Tool::Select, None);
+            sn.rec = Some(Box::new(recbar::Rec { cfg: cfg::Cfg { rec_format: rec.into(), rec_sound: "system".into(), ..Default::default() }, sound: true }));
+        }
         sn.pop = pop;
-        if pop == panel::Pop::Items {
+        if pop == Pop::Items {
             sn.hide = ["count", "qr"].map(String::from).to_vec();
         }
         let mut buf = vec![0u32; (w * h) as usize];
@@ -140,6 +216,38 @@ fn shot(args: &[String]) -> i32 {
             println!("  layout [{name}]: {p}");
             bad += 1;
         }
+    }
+    // пульт записи во всех состояниях и отсчёт — одной картинкой
+    {
+        let ((pw, ph), (cw, ch)) = (recui::PILL, recui::COUNT);
+        let (w, h) = (pw + cw + 24, (ph * recui::BOARD as i32).max(ch) + 16);
+        let mut all = vec![look.theme.bg.0 | 0xff000000; (w * h) as usize];
+        for n in 0..=recui::BOARD {
+            let (x, y, sw, sh) = if n < recui::BOARD { (8, 8 + n as i32 * ph, pw, ph) } else { (pw + 16, 8, cw, ch) };
+            let mut buf = vec![0u32; (sw * sh) as usize];
+            let mut ui = ui::Ui { cv: gfx::Canvas::new(&mut buf, sw, sh), f: &mut fonts, ic: &mut ic, t: look.theme, zones: vec![], ptr: None, down: false, anim: false, blink: false, tr: i18n::tr };
+            if n < recui::BOARD {
+                recui::board(&mut ui, n);
+            } else {
+                recui::count(&mut ui, 3, 3, 1.0);
+            }
+            drop(ui);
+            for p in yami_px::gfx::fit_report() {
+                println!("  layout [record-panel {n}]: {p}");
+                bad += 1;
+            }
+            for (i, c) in buf.iter().enumerate() {
+                let at = ((y + i as i32 / sw) * w + x + i as i32 % sw) as usize;
+                let (a, d) = (c >> 24, all[at]);
+                // буфер с умноженной альфой
+                let f = |s: u32| ((c >> s & 255) + (d >> s & 255) * (255 - a) / 255).min(255) << s;
+                all[at] = 0xff000000 | f(16) | f(8) | f(0);
+            }
+        }
+        let rgba: Vec<u8> = all.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
+        let f = out.join("record-panel.png");
+        bad += i32::from(image::save_buffer(&f, &rgba, w as u32, h as u32, image::ExtendedColorType::Rgba8).is_err());
+        println!("{}", f.display());
     }
     let missed = i18n::take_missed();
     for m in &missed {

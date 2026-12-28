@@ -87,6 +87,8 @@ pub struct Snap {
     /// есть tesseract / zbarimg: кнопки «текст» и «QR» в панели
     pub ocr: bool,
     pub qr: bool,
+    /// режим записи; пусто — снимок
+    pub rec: Option<Box<crate::recbar::Rec>>,
 }
 
 impl Snap {
@@ -159,6 +161,7 @@ impl Snap {
             hint: None,
             ocr: true,
             qr: true,
+            rec: None,
         }
     }
 }
@@ -310,14 +313,14 @@ pub(crate) fn file_name(prefix: &str) -> String {
 }
 
 impl App {
-    pub fn on_snap_ready(&mut self, imgs: HashMap<String, Img>, wins: Vec<(String, R, String)>, mode: Mode) {
+    pub fn on_snap_ready(&mut self, imgs: HashMap<String, Img>, wins: Vec<(String, R, String)>, mode: Mode, rec: bool) {
         if imgs.is_empty() {
             self.toast_note("скриншот не вышел", "нужен grim (пакет grim)");
             self.closing = true;
             return;
         }
         let outs: Vec<String> = imgs.keys().cloned().collect();
-        let mut sn = Snap { imgs: imgs.into_iter().map(|(k, v)| (k, Rc::new(v))).collect(), mode, sel: None, drag: None, tool: Tool::Select, quick: crate::panel::quick(&self.cfg.colors, &self.look.theme), slot: 0, hide: self.cfg.hide.clone(), pop: Default::default(), grab: false, size: 4, marks: vec![], redo: vec![], ptr: None, flash: None, wins, busy: false, hint: None, ocr: yami_px::paths::find_exe("tesseract").is_some(), qr: yami_px::paths::find_exe("zbarimg").is_some() };
+        let mut sn = Snap { imgs: imgs.into_iter().map(|(k, v)| (k, Rc::new(v))).collect(), mode, sel: None, drag: None, tool: Tool::Select, quick: crate::panel::quick(&self.cfg.colors, &self.look.theme), slot: 0, hide: self.cfg.hide.clone(), pop: Default::default(), grab: false, size: 4, marks: vec![], redo: vec![], ptr: None, flash: None, wins, busy: false, hint: None, ocr: yami_px::paths::find_exe("tesseract").is_some(), qr: yami_px::paths::find_exe("zbarimg").is_some(), rec: rec.then(|| Box::new(crate::recbar::Rec::new(&self.cfg))) };
         let focus = self.focus_out(&outs);
         if mode == Mode::Screen {
             let (w, h) = self.output_size(&focus);
@@ -325,7 +328,7 @@ impl App {
         }
         self.snap = Some(sn);
         // мгновенный режим: снимок экрана — без оверлея, сразу в буфер и/или в папку
-        if mode == Mode::Screen && self.cfg.instant() {
+        if mode == Mode::Screen && !rec && self.cfg.instant() {
             self.snap_done();
             self.snap_close();
             return;
@@ -497,7 +500,8 @@ impl App {
                     }
                 }
                 // мгновенный режим: выделил (протянул или щёлкнул по окну) — снимок готов
-                if picked && sn.sel.is_some() && self.cfg.instant() {
+                // в режиме записи — своя настройка: обычно сначала панель с форматом
+                if picked && sn.sel.is_some() && if sn.rec.is_some() { self.cfg.rec_now } else { self.cfg.instant() } {
                     self.snap_done();
                 }
                 true
@@ -565,6 +569,16 @@ impl App {
 
     pub fn snap_btn(&mut self, a: &str) {
         let Some(sn) = &mut self.snap else { return };
+        if a == "rec" {
+            return self.rec_mode();
+        }
+        if crate::recbar::click(&mut self.cfg, a) {
+            self.cfg.save();
+            if let Some(r) = &mut sn.rec {
+                r.cfg = self.cfg.clone();
+            }
+            return self.dirty();
+        }
         if let Some(t) = TOOLS.iter().find(|t| t.2 == a) {
             sn.tool = t.0;
         } else if let Some(s) = a.strip_prefix("s:") {
@@ -606,9 +620,7 @@ impl App {
                     return;
                 }
                 "copy" => self.snap_finish(true, false, false),
-                "save" => {
-                    self.snap_done();
-                }
+                "save" | "rec:go" => self.snap_done(),
                 "saveas" => self.snap_finish(false, false, true),
                 "ocr" | "qr" => self.snap_read(a == "qr"),
                 "close" => self.snap_close(),
@@ -620,7 +632,9 @@ impl App {
 
     pub fn snap_key(&mut self, e: &KeyEvent) {
         let (ctrl, shift) = (self.mods.ctrl, self.mods.shift);
-        let ptr_at = self.snap.as_ref().and_then(|s| s.ptr.as_ref()).map(|p| self.output_size(&p.0)).unwrap_or((1, 1));
+        // монитор под курсором и его размер в точках: выделение — в них, а не в пикселях снимка (HiDPI)
+        let under = self.snap.as_ref().and_then(|s| s.ptr.as_ref().map(|p| p.0.clone()).or_else(|| s.imgs.keys().next().cloned())).unwrap_or_default();
+        let ptr_at = self.output_size(&under);
         let Some(sn) = &mut self.snap else { return };
         // снимок уже сделан (вспышка) или ждёт диалога: второй пробел, enter или автоповтор
         // клавиши не делают второй снимок (#13)
@@ -629,7 +643,7 @@ impl App {
         }
         // на латинских раскладках (AZERTY/QWERTZ/Dvorak) берём букву по keysym, на нелатинских — evdev raw_code (#1)
         let raw = match e.keysym.key_char().filter(|ch| ch.is_ascii()).map(|ch| ch.to_ascii_lowercase()) {
-            Some('z') => 44, Some('y') => 21, Some('c') => 46, Some('s') => 31, Some('f') => 33, Some('w') => 17,
+            Some('z') => 44, Some('y') => 21, Some('c') => 46, Some('s') => 31, Some('f') => 33, Some('w') => 17, Some('r') => 19,
             Some('1') => 2, Some('2') => 3, Some('3') => 4, Some('4') => 5, Some('5') => 6, Some('6') => 7, Some('7') => 8, Some('8') => 9,
             _ => e.raw_code,
         };
@@ -650,10 +664,9 @@ impl App {
                 if sn.sel.is_none() {
                     // окно под курсором или весь монитор
                     let p = sn.ptr.clone();
-                    let out = p.as_ref().map(|p| p.0.clone()).unwrap_or_else(|| sn.imgs.keys().next().cloned().unwrap_or_default());
                     let win = p.as_ref().and_then(|(o, x, y)| sn.wins.iter().find(|(wo, r, _)| wo == o && r.contains(*x as f64, *y as f64))).map(|w| w.1);
-                    let full = sn.imgs.get(&out).map(|i| R::new(0, 0, i.w, i.h)).unwrap_or_default();
-                    sn.sel = Some((out, if sn.mode == Mode::Window { win.unwrap_or(full) } else { full }));
+                    let full = R::new(0, 0, ptr_at.0, ptr_at.1);
+                    sn.sel = Some((under, if sn.mode == Mode::Window { win.unwrap_or(full) } else { full }));
                     if e.keysym == Keysym::space {
                         self.dirty();
                         return;
@@ -693,6 +706,9 @@ impl App {
                     Mode::Screen => "экран",
                 });
             }
+            _ if raw == 19 && !ctrl => return self.rec_mode(),
+            // разметки в записи нет: её клавиши молчат
+            _ if sn.rec.is_some() && (ctrl || (2..=9).contains(&raw)) => {}
             _ if ctrl => match raw {
                 44 => {
                     // ctrl+z / ctrl+shift+z
@@ -741,6 +757,26 @@ impl App {
             }
         }
         self.dirty();
+    }
+
+    /// снимок ↔ запись; выделенное остаётся
+    fn rec_mode(&mut self) {
+        let Some(sn) = &mut self.snap else { return };
+        sn.rec = if sn.rec.is_some() { None } else { Some(Box::new(crate::recbar::Rec::new(&self.cfg))) };
+        (sn.tool, sn.pop, sn.grab) = (Tool::Select, crate::panel::Pop::None, false);
+        self.dirty();
+    }
+
+    /// записать выделенное: оверлей уходит, пишет отдельный процесс
+    fn rec_go(&mut self) {
+        let Some((out, r)) = self.snap.as_ref().and_then(|s| s.sel.clone()) else { return };
+        use std::os::unix::process::CommandExt;
+        let n = [r.x, r.y, r.w, r.h].map(|v| v.to_string());
+        let run = std::process::Command::new(yami_px::paths::self_exe()).args(["record", "--format", &self.cfg.rec_format, "--at", &out]).args(n).process_group(0).spawn();
+        if run.is_err() {
+            self.toast_note("запись не вышла", "");
+        }
+        self.snap_close();
     }
 
     /// собрать картинку: вырезать, нанести метки, закодировать в PNG
@@ -835,6 +871,9 @@ impl App {
 
     /// готово по настройкам: копировать и/или сохранить (без копирования — всегда сохранить)
     fn snap_done(&mut self) {
+        if self.snap.as_ref().is_some_and(|s| s.rec.is_some()) {
+            return self.rec_go();
+        }
         let (c, s) = (self.cfg.copy, self.cfg.save);
         self.snap_finish(c, s || !c, false);
     }

@@ -104,7 +104,7 @@ pub struct App {
 }
 
 /// монитор с фокусом: niri, Hyprland и sway знают точно; у других композиторов берётся первый
-fn niri_focus() -> Option<String> {
+pub fn focused_output() -> Option<String> {
     let focused = |v: serde_json::Value| v.as_array()?.iter().find(|m| m["focused"].as_bool() == Some(true))?["name"].as_str().map(str::to_string);
     if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
         let o = std::process::Command::new("hyprctl").args(["-j", "monitors"]).output().ok()?;
@@ -119,7 +119,7 @@ fn niri_focus() -> Option<String> {
     serde_json::from_slice::<serde_json::Value>(&o.stdout).ok()?.get("name")?.as_str().map(str::to_string)
 }
 
-pub fn run(mode: Mode, delay: u32, look: Look, cfg: crate::cfg::Cfg, lock: Option<std::fs::File>) -> i32 {
+pub fn run(mode: Mode, rec: bool, delay: u32, look: Look, cfg: crate::cfg::Cfg, lock: Option<std::fs::File>) -> i32 {
     let Ok(conn) = Connection::connect_to_env() else {
         eprintln!("yami-shot: no Wayland display");
         return 1;
@@ -188,7 +188,7 @@ pub fn run(mode: Mode, delay: u32, look: Look, cfg: crate::cfg::Cfg, lock: Optio
     }
     let names = app.output_names();
     let imgs: HashMap<String, Img> = names.iter().filter_map(|o| yami_px::gfx::grab_output(o).map(|i| (o.clone(), i))).collect();
-    app.on_snap_ready(imgs, snap::niri_windows(), mode);
+    app.on_snap_ready(imgs, snap::niri_windows(), mode, rec);
     loop {
         if ev.dispatch(Some(Duration::from_secs(1)), &mut app).is_err() {
             break;
@@ -218,7 +218,7 @@ impl App {
     }
 
     pub fn focus_out(&self, outs: &[String]) -> String {
-        niri_focus().filter(|f| outs.contains(f)).or_else(|| self.output_names().into_iter().find(|n| outs.contains(n))).unwrap_or_default()
+        focused_output().filter(|f| outs.contains(f)).or_else(|| self.output_names().into_iter().find(|n| outs.contains(n))).unwrap_or_default()
     }
 
     pub fn surf_output(&self, id: u32) -> Option<String> {

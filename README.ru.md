@@ -24,6 +24,9 @@ Sway, river, KDE). Часть рабочего стола [yami](https://github.
 - Текст из выделения (tesseract; английский, русский, украинский, португальский, испанский,
   немецкий, французский и польский, хоть несколько на одной картинке) и QR-коды (zbar) в буфер
   обмена. Недостающий язык скачивается один раз из tessdata_fast, со сверкой sha256 и без sudo.
+- Запись: то же выделение в mp4, webm или гифку (кнопка записи на панели или `yami-shot record`). Маленькая панель со временем,
+  паузой и стопом, отсчёт, звук системы и микрофон. Сжимает видеокарта, если умеет (VA-API, NVENC), неподвижный экран
+  не стоит ничего, готовый файл сразу в буфере. Нужен ffmpeg.
 - Скопировать, сохранить в папку или «сохранить как» через диалог yami-files (или zenity);
   уведомление с миниатюрой и кнопками «открыть» и «папка».
 
@@ -44,7 +47,7 @@ chmod +x yami-shot
 `cargo build --release --locked` и `target/release/yami-shot install`. Библиотека рисования yami-px
 приходит при сборке из репозитория [yami](https://github.com/Trendorin/yami).
 
-`yami-shot deps` — что берётся из системы: grim и wl-clipboard; по желанию tesseract (текст), zbar (QR), yami-files или zenity («сохранить как»). `yami-shot uninstall` убирает
+`yami-shot deps` — что берётся из системы: grim и wl-clipboard; по желанию ffmpeg (запись), tesseract (текст), zbar (QR), yami-files или zenity («сохранить как»). `yami-shot uninstall` убирает
 всё обратно.
 
 ## Как пользоваться
@@ -54,7 +57,7 @@ chmod +x yami-shot
 ```kdl
 binds {
     Print { spawn "yami-shot"; }
-    Shift+Print { spawn "yami-shot" "screen"; }
+    Shift+Print { spawn "yami-shot" "record"; }
 }
 ```
 
@@ -62,11 +65,13 @@ binds {
 
 ```lua
 hl.bind("Print", hl.dsp.exec_cmd("yami-shot"))
-hl.bind("SHIFT + Print", hl.dsp.exec_cmd("yami-shot screen"))
+hl.bind("SHIFT + Print", hl.dsp.exec_cmd("yami-shot record"))
 ```
 
 ```sh
 yami-shot [area|window|screen] [--delay СЕКУНДЫ]   # второй запуск закрывает открытый оверлей
+yami-shot record [area|window|screen] [--mp4|--webm|--gif]   # второй запуск останавливает, файл готов
+yami-shot record stop|pause|cancel
 yami-shot ocr ФАЙЛ [--lang eng+rus]                # текст с картинки в stdout
 yami-shot ocr --setup                              # скачать недостающие языки (без sudo)
 yami-shot shot -o ПАПКА                            # оверлей в PNG без Wayland
@@ -97,6 +102,16 @@ yami-shot shot -o ПАПКА                            # оверлей в PNG 
 | `prefix` | `yami` | начало имени файла |
 | `hide` | `[]` | чего нет на панели: `pen` `rect` `arrow` `marker` `mosaic` `count` `pick` `colors` `sizes` `undo` `ocr` `qr` `copy` `save` `saveas` `close` |
 | `colors` | `[]` | свои быстрые цвета по местам, `#rrggbb`; пустая строка оставляет обычный |
+| `recFormat` | `mp4` | запись: `mp4`, `webm`, `gif` |
+| `recFps`, `gifFps` | `30`, `15` | кадров в секунду у видео и у гифки |
+| `recQuality` | `normal` | `small`, `normal`, `high` |
+| `recSound` | `off` | `off`, `system`, `mic`, `both` |
+| `recCursor`, `recFrame` | `true` | курсор в записи; рамка вокруг области, пока она пишется |
+| `recCount`, `recNow` | `3`, `false` | отсчёт в секундах; начинать сразу после выделения |
+| `recEncoder` | `auto` | `auto`, `gpu`, `cpu` |
+| `recLimit` | `0` | остановить через столько минут; `0` — никогда |
+| `gifWidth`, `gifDither` | `800`, `pixel` | наибольшая ширина гифки (`0` — как на экране); полутона `pixel`, `soft`, `off` |
+| `recDir` | пусто | папка записей; пусто — `Видео/Recordings` |
 
 ## Вид и темы
 
