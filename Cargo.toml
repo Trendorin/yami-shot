@@ -1,6 +1,6 @@
 [package]
 name = "yami-shot"
-version = "4.0.0"
+version = "4.0.1"
 edition = "2021"
 description = "Screenshot tool for Wayland: freeze the screen, select, mark up, copy, save, read text and QR"
 license = "MIT"
